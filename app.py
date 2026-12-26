@@ -1,0 +1,306 @@
+import csv
+import io
+import logging
+import signal
+import time
+from datetime import datetime, timezone
+
+from flask import Flask, Response, jsonify, render_template, request
+from waitress import create_server
+from werkzeug.exceptions import HTTPException
+from werkzeug.middleware.proxy_fix import ProxyFix
+
+from config import Config
+from database import Database
+from monitor import NetworkMonitor
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+LOGGER = logging.getLogger(__name__)
+
+
+class ScriptNamePathInfoFix:
+    def __init__(self, application):
+        self.application = application
+
+    def __call__(self, environ, start_response):
+        script_name = environ.get("SCRIPT_NAME", "").rstrip("/")
+        path_info = environ.get("PATH_INFO", "")
+        if script_name and (
+            path_info == script_name or path_info.startswith(script_name + "/")
+        ):
+            environ["PATH_INFO"] = path_info[len(script_name) :] or "/"
+        return self.application(environ, start_response)
+
+
+app = Flask(__name__)
+app.wsgi_app = ProxyFix(ScriptNamePathInfoFix(app.wsgi_app), x_prefix=1)
+database = Database()
+monitor = NetworkMonitor(database)
+
+HISTORY_RANGES = {"1h": 3600, "6h": 21600, "24h": 86400}
+EVENT_PERIODS = {"24h": 86400, "7d": 604800, "30d": 2592000}
+
+
+def diagnose(devices):
+    statuses = {device["id"]: device["current_status"] for device in devices}
+    dell = statuses.get("dell-ud22", "UNKNOWN")
+    router = statuses.get("router-bridge", "UNKNOWN")
+    gateway = statuses.get("gateway", "UNKNOWN")
+    internet = statuses.get("internet", "UNKNOWN")
+    known = [status for status in statuses.values() if status != "UNKNOWN"]
+    if not known:
+        return "In attesa delle prime misurazioni: nessuna diagnosi disponibile."
+    if all(status == "DOWN" for status in statuses.values()):
+        return "Tutti gli endpoint risultano DOWN: possibile problema della Raspberry o della connettività generale."
+    if dell == "DOWN" and router == "DOWN":
+        return "Dell UD22 e router bridge risultano DOWN: possibile problema della rete locale."
+    if dell == "DOWN" and all(
+        statuses.get(key) == "UP" for key in ("router-bridge", "gateway", "internet")
+    ):
+        return "Solo Dell UD22 risulta DOWN: possibile problema della docking station, del collegamento Ethernet o del PC. Un ping fallito non prova che sia scollegato."
+    if internet == "DOWN" and all(
+        statuses.get(key) == "UP" for key in ("dell-ud22", "router-bridge", "gateway")
+    ):
+        return "Solo Internet risulta DOWN: possibile problema della connessione Internet o del routing esterno."
+    if gateway == "DOWN" and router == "UP":
+        return "Il gateway risulta DOWN mentre il router bridge risponde: possibile problema del gateway o del suo percorso di rete."
+    if "DOWN" in known:
+        return "Rilevati endpoint non raggiungibili: verificare rete e dispositivo interessato; la diagnosi è indicativa."
+    if "UNKNOWN" in statuses.values():
+        return "Misurazioni in corso: la diagnosi sarà più affidabile quando tutti gli endpoint saranno stati controllati."
+    return "Tutti gli endpoint monitorati risultano UP."
+
+
+def _json_error(message, code):
+    return jsonify({"error": message}), code
+
+
+@app.get("/")
+def index():
+    return render_template("index.html")
+
+
+@app.get("/api/status")
+def api_status():
+    devices = monitor.snapshot()
+    return jsonify(
+        {
+            "monitoring": monitor.running,
+            "server_time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "overall_status": (
+                "UNKNOWN"
+                if not any(device["last_check"] for device in devices)
+                else "DOWN"
+                if any(device["current_status"] == "DOWN" for device in devices)
+                else "UP"
+                if all(device["current_status"] == "UP" for device in devices)
+                else "WARNING"
+            ),
+            "diagnosis": diagnose(devices),
+            "devices": devices,
+        }
+    )
+
+
+@app.get("/api/history")
+def api_history():
+    selected_range = request.args.get("range", "1h")
+    if selected_range not in HISTORY_RANGES:
+        return _json_error("Parametro range non valido.", 400)
+    try:
+        result = database.get_history(
+            HISTORY_RANGES[selected_range], Config.HISTORY_MAX_POINTS
+        )
+        return jsonify(result)
+    except Exception:
+        LOGGER.exception("Unable to read measurement history")
+        return _json_error("Impossibile recuperare lo storico.", 500)
+
+
+@app.get("/api/events")
+def api_events():
+    device_id = request.args.get("device", "").strip() or None
+    period = request.args.get("period", "30d")
+    if period not in EVENT_PERIODS and period != "all":
+        return _json_error("Parametro period non valido.", 400)
+    if device_id and device_id not in {device["id"] for device in Config.DEVICES}:
+        return _json_error("Dispositivo non valido.", 400)
+    try:
+        page = int(request.args.get("page", "1"))
+        per_page = int(request.args.get("per_page", str(Config.EVENT_PAGE_SIZE)))
+    except ValueError:
+        return _json_error("Paginazione non valida.", 400)
+    if (
+        page < 1
+        or page > Config.EVENT_MAX_PAGE
+        or per_page < 1
+        or per_page > Config.EVENT_MAX_PAGE_SIZE
+    ):
+        return _json_error("Paginazione fuori dai limiti consentiti.", 400)
+    try:
+        result = database.get_events(
+            device_id=device_id,
+            period_seconds=EVENT_PERIODS.get(period),
+            page=page,
+            per_page=per_page,
+        )
+        return jsonify(result)
+    except Exception:
+        LOGGER.exception("Unable to read event history")
+        return _json_error("Impossibile recuperare gli eventi.", 500)
+
+
+@app.get("/api/summary")
+def api_summary():
+    now_epoch = time.time()
+    now = datetime.fromtimestamp(now_epoch, timezone.utc)
+    day_start = _local_period_start(now_epoch, month=False)
+    month_start = _local_period_start(now_epoch, month=True)
+    totals = {
+        "daily": {"observed_seconds": 0.0, "up_seconds": 0.0},
+        "monthly": {"observed_seconds": 0.0, "up_seconds": 0.0},
+    }
+    devices = {}
+    try:
+        for device in Config.DEVICES:
+            daily = database.get_uptime(device["id"], day_start, now)
+            monthly = database.get_uptime(device["id"], month_start, now)
+            devices[device["id"]] = {
+                "daily_uptime_percent": _uptime_percent(daily),
+                "monthly_uptime_percent": _uptime_percent(monthly),
+            }
+            for key, value in (("daily", daily), ("monthly", monthly)):
+                totals[key]["observed_seconds"] += value["observed_seconds"]
+                totals[key]["up_seconds"] += value["up_seconds"]
+        return jsonify(
+            {
+                "daily_uptime_percent": _uptime_percent(totals["daily"]),
+                "monthly_uptime_percent": _uptime_percent(totals["monthly"]),
+                "daily_disconnections": database.count_down_events(day_start, now),
+                "daily_observed_seconds": round(
+                    totals["daily"]["observed_seconds"], 1
+                ),
+                "daily_interruption_seconds": round(
+                    max(
+                        0.0,
+                        totals["daily"]["observed_seconds"]
+                        - totals["daily"]["up_seconds"],
+                    ),
+                    1,
+                ),
+                "last_event": database.get_last_event(),
+                "devices": devices,
+            }
+        )
+    except Exception:
+        LOGGER.exception("Unable to calculate monitoring summary")
+        return _json_error("Impossibile calcolare il riepilogo.", 500)
+
+
+def _uptime_percent(values):
+    observed = values["observed_seconds"]
+    if observed <= 0:
+        return None
+    return round(values["up_seconds"] * 100.0 / observed, 2)
+
+
+def _local_period_start(now_epoch, month):
+    local_now = time.localtime(now_epoch)
+    day = 1 if month else local_now.tm_mday
+    start_epoch = time.mktime(
+        (local_now.tm_year, local_now.tm_mon, day, 0, 0, 0, 0, 0, -1)
+    )
+    return datetime.fromtimestamp(start_epoch, timezone.utc)
+
+
+@app.get("/api/export/csv")
+def api_export_csv():
+    def generate():
+        output = io.StringIO(newline="")
+        writer = csv.writer(output)
+        writer.writerow(
+            ["Dispositivo", "IP", "Tipo evento", "Inizio", "Fine", "Durata (secondi)"]
+        )
+        yield output.getvalue()
+        before_id = 2**63 - 1
+        while True:
+            rows = database.get_export_batch(before_id)
+            if not rows:
+                break
+            output.seek(0)
+            output.truncate(0)
+            for row in rows:
+                writer.writerow(
+                    [
+                        row["device_name"],
+                        row["ip"],
+                        row["event_type"],
+                        row["started_at"],
+                        row["ended_at"] or "",
+                        (
+                            ""
+                            if row["duration_seconds"] is None
+                            else round(row["duration_seconds"], 3)
+                        ),
+                    ]
+                )
+            yield output.getvalue()
+            before_id = rows[-1]["id"]
+            if len(rows) < 500:
+                break
+
+    return Response(
+        generate(),
+        mimetype="text/csv",
+        headers={
+            "Content-Disposition": 'attachment; filename="lan-watchdog-events.csv"'
+        },
+    )
+
+
+@app.errorhandler(404)
+def not_found(_error):
+    if request.path.startswith("/api/"):
+        return _json_error("Endpoint non trovato.", 404)
+    return "Pagina non trovata.", 404
+
+
+@app.errorhandler(HTTPException)
+def http_error(error):
+    if request.path.startswith("/api/"):
+        return _json_error(error.name, error.code or 500)
+    return error
+
+
+@app.errorhandler(500)
+def internal_error(_error):
+    LOGGER.exception("Unhandled application error")
+    if request.path.startswith("/api/"):
+        return _json_error("Errore interno del server.", 500)
+    return "Errore interno del server.", 500
+
+
+def shutdown(_signum, _frame):
+    monitor.stop()
+    raise SystemExit(0)
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, shutdown)
+    server = create_server(
+        app,
+        host=Config.FLASK_HOST,
+        port=Config.FLASK_PORT,
+        threads=Config.FLASK_THREADS,
+    )
+    try:
+        monitor.start()
+        server.run()
+    finally:
+        try:
+            server.close()
+        finally:
+            monitor.stop()

@@ -1,0 +1,114 @@
+import os
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+
+from database import Database
+
+
+class DatabaseTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.database_path = os.path.join(self.temp_dir.name, "test.db")
+        self.devices = [{"id": "target", "name": "Target", "ip": "192.0.2.1"}]
+        self.database = Database(self.database_path, self.devices)
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def test_initialization_creates_schema_and_unknown_device(self):
+        self.assertTrue(self.database.path.startswith(self.temp_dir.name))
+        with self.database.connect() as connection:
+            tables = {
+                row["name"]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            }
+            self.assertTrue({"devices", "measurements", "events"} <= tables)
+
+        devices = self.database.get_devices()
+        self.assertEqual(len(devices), 1)
+        self.assertEqual(devices[0]["current_status"], "UNKNOWN")
+        self.assertIsNone(devices[0]["last_check"])
+
+    def test_database_creates_missing_parent_directories(self):
+        nested_directory = os.path.join(self.temp_dir.name, "not-created", "nested")
+        database_path = os.path.join(nested_directory, "watchdog.db")
+        self.assertFalse(os.path.exists(nested_directory))
+
+        Database(database_path, self.devices)
+
+        self.assertTrue(os.path.isdir(nested_directory))
+        self.assertTrue(os.path.isfile(database_path))
+
+    def test_uptime_counts_only_observed_up_and_down_intervals(self):
+        start = datetime.now(timezone.utc) - timedelta(minutes=1)
+        end = start + timedelta(seconds=20)
+        timestamps = [
+            start,
+            start + timedelta(seconds=5),
+            start + timedelta(seconds=10),
+            start + timedelta(seconds=15),
+        ]
+        statuses = ["UP", "DOWN", "UNKNOWN", "UP"]
+        with self.database.connect() as connection:
+            connection.executemany(
+                """
+                INSERT INTO measurements
+                    (device_id, timestamp, status, latency_ms, packet_loss, success)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        "target",
+                        timestamp.isoformat(timespec="milliseconds").replace(
+                            "+00:00", "Z"
+                        ),
+                        status,
+                        1.0 if status == "UP" else None,
+                        0.0 if status == "UP" else 100.0,
+                        1 if status == "UP" else 0,
+                    )
+                    for timestamp, status in zip(timestamps, statuses)
+                ],
+            )
+
+        uptime = self.database.get_uptime("target", start, end)
+        self.assertAlmostEqual(uptime["observed_seconds"], 15, delta=0.02)
+        self.assertAlmostEqual(uptime["up_seconds"], 10, delta=0.02)
+
+    def test_event_pruning_removes_old_closed_events_but_keeps_open_events(self):
+        now = datetime.now(timezone.utc)
+        old_start = (now - timedelta(days=100)).isoformat().replace("+00:00", "Z")
+        old_end = (now - timedelta(days=99)).isoformat().replace("+00:00", "Z")
+        recent_start = (now - timedelta(days=1)).isoformat().replace("+00:00", "Z")
+        with self.database.connect() as connection:
+            connection.executemany(
+                """
+                INSERT INTO events
+                    (device_id, event_type, started_at, ended_at, duration_seconds)
+                VALUES ('target', ?, ?, ?, 60)
+                """,
+                [
+                    ("DOWN", old_start, old_end),
+                    ("UP", old_start, old_end),
+                    ("DOWN", old_start, None),
+                    ("DOWN", recent_start, recent_start),
+                ],
+            )
+
+        deleted = self.database.prune_events(retention_days=90)
+
+        self.assertEqual(deleted, 2)
+        with self.database.connect() as connection:
+            remaining = connection.execute(
+                "SELECT event_type, started_at, ended_at FROM events ORDER BY id"
+            ).fetchall()
+        self.assertEqual(len(remaining), 2)
+        self.assertIsNone(remaining[0]["ended_at"])
+        self.assertEqual(remaining[1]["started_at"], recent_start)
+
+
+if __name__ == "__main__":
+    unittest.main()

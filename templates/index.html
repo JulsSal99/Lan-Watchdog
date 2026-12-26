@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1220">
+  <meta name="api-root" content="{{ url_for('api_status').rsplit('/', 1)[0] }}">
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
+  <title>LAN Watchdog</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="{{ url_for('index') }}" aria-label="LAN Watchdog, pagina iniziale">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+        <span><strong>LAN WATCHDOG</strong><small>NETWORK OBSERVABILITY</small></span>
+      </a>
+      <div class="header-meta">
+        <div class="service-indicator"><span id="serviceDot" class="status-dot neutral"></span><span id="serviceLabel">Monitor in avvio</span></div>
+        <time id="currentTime">--:--:--</time>
+      </div>
+    </header>
+
+    <main>
+      <section class="page-heading">
+        <div>
+          <p class="eyebrow">PANORAMICA INFRASTRUTTURA</p>
+          <h1>Stato della rete</h1>
+          <p class="subheading">Controllo della connettività locale e Internet</p>
+        </div>
+        <div id="overallStatus" class="overall-badge neutral"><span class="status-dot neutral"></span><span>In attesa delle misurazioni</span></div>
+      </section>
+
+      <section id="diagnosis" class="diagnosis-panel" aria-live="polite">
+        <span class="diagnosis-icon" aria-hidden="true">i</span>
+        <div><strong>Diagnosi indicativa</strong><p>In attesa delle prime misurazioni: nessuna diagnosi disponibile.</p></div>
+      </section>
+
+      <section aria-labelledby="devicesTitle">
+        <div class="section-heading"><div><p class="eyebrow">ENDPOINT</p><h2 id="devicesTitle">Dispositivi monitorati</h2></div><span class="refresh-note">Aggiornamento ogni 5 secondi</span></div>
+        <div id="deviceGrid" class="device-grid">
+          <article class="device-card placeholder"><div class="device-card-top"><span class="skeleton"></span><span class="skeleton short"></span></div><div class="skeleton metric"></div><div class="skeleton line"></div></article>
+          <article class="device-card placeholder"><div class="device-card-top"><span class="skeleton"></span><span class="skeleton short"></span></div><div class="skeleton metric"></div><div class="skeleton line"></div></article>
+          <article class="device-card placeholder"><div class="device-card-top"><span class="skeleton"></span><span class="skeleton short"></span></div><div class="skeleton metric"></div><div class="skeleton line"></div></article>
+          <article class="device-card placeholder"><div class="device-card-top"><span class="skeleton"></span><span class="skeleton short"></span></div><div class="skeleton metric"></div><div class="skeleton line"></div></article>
+        </div>
+      </section>
+
+      <section aria-labelledby="summaryTitle">
+        <div class="section-heading"><div><p class="eyebrow">DISPONIBILITÀ</p><h2 id="summaryTitle">Riepilogo</h2></div><span class="muted">Calcolato sul tempo effettivamente osservato</span></div>
+        <div class="summary-grid">
+          <article class="summary-card"><span class="summary-label">Uptime oggi</span><strong id="dailyUptime">—</strong><span class="summary-foot">Media sui periodi osservati</span></article>
+          <article class="summary-card"><span class="summary-label">Uptime questo mese</span><strong id="monthlyUptime">—</strong><span class="summary-foot">Media sui periodi osservati</span></article>
+          <article class="summary-card"><span class="summary-label">Disconnessioni oggi</span><strong id="dailyDisconnects">—</strong><span class="summary-foot">Transizioni a DOWN</span></article>
+          <article class="summary-card"><span class="summary-label">Interruzioni osservate oggi</span><strong id="dailyDowntime">—</strong><span class="summary-foot">Somma dei tempi osservati</span></article>
+          <article class="summary-card summary-last"><span class="summary-label">Ultimo evento</span><strong id="lastEvent">Nessun evento</strong><span id="lastEventTime" class="summary-foot">—</span></article>
+        </div>
+      </section>
+
+      <section aria-labelledby="historyTitle">
+        <div class="section-heading">
+          <div><p class="eyebrow">ANDAMENTO</p><h2 id="historyTitle">Storico misurazioni</h2></div>
+          <label class="select-wrap"><span class="sr-only">Intervallo grafici</span>
+            <select id="historyRange">
+              <option value="1h">Ultima ora</option>
+              <option value="6h">Ultime 6 ore</option>
+              <option value="24h">Ultime 24 ore</option>
+            </select>
+          </label>
+        </div>
+        <div class="chart-grid">
+          <article class="panel chart-panel chart-wide"><div class="panel-heading"><div><h3>Latenza nel tempo</h3><p>Media per intervallo, in millisecondi</p></div><span class="chart-unit">ms</span></div><div class="canvas-wrap"><canvas id="latencyChart" aria-label="Grafico della latenza nel tempo"></canvas></div><div id="latencyLegend" class="legend"></div></article>
+          <article class="panel chart-panel"><div class="panel-heading"><div><h3>Confronto latenza</h3><p>Media nell’intervallo selezionato</p></div></div><div class="canvas-wrap"><canvas id="comparisonChart" aria-label="Confronto della latenza media"></canvas></div></article>
+          <article class="panel chart-panel"><div class="panel-heading"><div><h3>Storico stati</h3><p>UP e DOWN nel tempo</p></div><div class="state-key"><span class="up-key">UP</span><span class="down-key">DOWN</span></div></div><div class="canvas-wrap"><canvas id="stateChart" aria-label="Grafico storico degli stati"></canvas></div></article>
+        </div>
+      </section>
+
+      <section aria-labelledby="eventsTitle">
+        <div class="section-heading events-heading"><div><p class="eyebrow">REGISTRO</p><h2 id="eventsTitle">Storico eventi</h2></div>
+          <a class="button button-secondary export-button" href="{{ url_for('api_export_csv') }}">Esporta CSV <span aria-hidden="true">↓</span></a>
+        </div>
+        <div class="panel event-panel">
+          <div class="event-toolbar">
+            <label class="select-wrap"><span class="sr-only">Filtra per dispositivo</span><select id="eventDevice"><option value="">Tutti i dispositivi</option></select></label>
+            <label class="select-wrap"><span class="sr-only">Filtra per periodo</span><select id="eventPeriod"><option value="24h">Ultime 24 ore</option><option value="7d">Ultimi 7 giorni</option><option value="30d" selected>Ultimi 30 giorni</option><option value="all">Tutto lo storico</option></select></label>
+          </div>
+          <div class="table-scroll">
+            <table><thead><tr><th>Evento</th><th>Dispositivo</th><th>Inizio</th><th>Fine</th><th>Durata</th><th>Stato</th></tr></thead><tbody id="eventsBody"><tr><td colspan="6" class="empty-state">Caricamento eventi…</td></tr></tbody></table>
+          </div>
+          <div class="pagination"><span id="eventCount">—</span><div><button id="prevPage" class="button button-quiet" type="button" disabled>← Precedente</button><span id="pageLabel">1 / 1</span><button id="nextPage" class="button button-quiet" type="button" disabled>Successiva →</button></div></div>
+        </div>
+      </section>
+      <div id="errorNotice" class="error-notice" role="status" hidden></div>
+    </main>
+    <footer><span>LAN WATCHDOG</span><span>Diagnostica indicativa · Nessuna causa viene dedotta con certezza da un ping fallito</span></footer>
+  </div>
+  <script src="{{ url_for('static', filename='js/dashboard.js') }}" defer></script>
+</body>
+</html>
