@@ -1,0 +1,49 @@
+{
+  "profile": "release",
+  "devices": [
+    {"id": "dell-ud22", "name": "Dell UD22", "ip": "192.168.1.152"},
+    {"id": "router-bridge", "name": "Router bridge", "ip": "192.168.1.2"},
+    {"id": "gateway", "name": "Gateway", "ip": "192.168.1.1"},
+    {"id": "internet", "name": "Internet", "ip": "1.1.1.1"}
+  ],
+  "monitor": {
+    "interval_seconds": 5,
+    "ping_timeout_seconds": 1,
+    "consecutive_failures_for_down": 2,
+    "packet_loss_window_checks": 12,
+    "history_retention_checks": 600000,
+    "history_prune_every_checks": 1000,
+    "event_retention_days": 90,
+    "event_prune_every_checks": 1000,
+    "history_max_points": 240
+  },
+  "database": {
+    "path": "instance/lan_watchdog.db"
+  },
+  "server": {
+    "host": "0.0.0.0",
+    "port": 5000,
+    "threads": 4
+  },
+  "api": {
+    "event_page_size": 20,
+    "event_max_page_size": 100,
+    "event_max_page": 1000000
+  },
+  "profiles": {
+    "debug": {
+      "debug": true,
+      "logging_level": "DEBUG",
+      "monitor": {
+        "interval_seconds": 2
+      },
+      "database": {
+        "path": "instance/lan_watchdog-debug.db"
+      }
+    },
+    "release": {
+      "debug": false,
+      "logging_level": "INFO"
+    }
+  }
+}

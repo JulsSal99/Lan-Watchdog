@@ -15,7 +15,7 @@ from database import Database
 from monitor import NetworkMonitor
 
 logging.basicConfig(
-    level=logging.INFO,
+    level=getattr(logging, Config.LOGGING_LEVEL, logging.INFO),
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 LOGGER = logging.getLogger(__name__)
@@ -36,6 +36,7 @@ class ScriptNamePathInfoFix:
 
 
 app = Flask(__name__)
+app.debug = Config.DEBUG
 app.wsgi_app = ProxyFix(ScriptNamePathInfoFix(app.wsgi_app), x_prefix=1)
 database = Database()
 monitor = NetworkMonitor(database)

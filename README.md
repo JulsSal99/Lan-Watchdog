@@ -16,7 +16,7 @@ LAN Watchdog controlla periodicamente la raggiungibilità dei dispositivi config
 
 Da un dispositivo collegato alla stessa rete locale, aprire il browser e visitare:
 
-**http://192.168.1.144:5000**
+**http://IP_DEL_RASPBERRY:5000**
 
 La dashboard mostra:
 - Stato generale della rete.
@@ -162,7 +162,7 @@ Su Windows:
 
 1. Aprire la cartella locale `C:\Users\giuli\Documents\GitHub\lan-watchdog` in Visual Studio Code.
 2. Installare l'estensione **SFTP** di Natizyskunk, se non è già installata.
-3. Verificare che esista il file `.vscode/sftp.json`: contiene l'indirizzo `192.168.1.144`, la porta `22`, l'utente `giuli` e il percorso remoto `/home/giuli/lan-watchdog`.
+3. Copiare `.vscode/sftp.example.json` in `.vscode/sftp.json` e inserire il proprio indirizzo, utente e percorso remoto. Il file `sftp.json` è locale e escluso da Git.
 4. Per inviare un singolo file: aprire il file nell'editor, premere `CTRL+SHIFT+P` e scegliere `SFTP: Upload Active File`.
 5. Per inviare una cartella: aprire la cartella radice del progetto nell'Esplora file di VS Code, fare clic con il tasto destro sulla cartella `lan-watchdog` e scegliere `Upload Folder`. Questo metodo evita l'avviso `missing targets`, che viene mostrato da `SFTP: Upload Active Folder` quando nessuna cartella è selezionata o attiva.
 6. In alternativa, premere `CTRL+SHIFT+P` e scegliere `SFTP: Upload Folder`, quindi selezionare la cartella `lan-watchdog` nella finestra proposta.
@@ -219,7 +219,15 @@ sudo journalctl -u lan-watchdog -n 40 --no-pager
 
 ## 7. Configurazione dei dispositivi
 
-I dispositivi da monitorare sono definiti in `config.py`.
+I dispositivi e le impostazioni locali sono definiti in `config.json`.
+All'avvio il programma usa `config.json`; se il file non esiste, usa i valori di `config.example.json`.
+Durante la distribuzione, creare `config.json` copiando l'esempio e modificare solo questo file:
+
+```bash
+cp config.example.json config.json
+```
+
+Il file `config.json` è escluso da Git e non viene sovrascritto durante gli aggiornamenti.
 
 Parametri principali:
 
@@ -232,7 +240,28 @@ Parametri principali:
 | Conservazione eventi chiusi | 90 giorni |
 | Dimensione massima storico dashboard | 240 punti |
 
-Per modificare dispositivi o parametri, intervenire in `config.py` e riavviare il servizio.
+Per modificare dispositivi o parametri, intervenire in `config.json` e riavviare il servizio.
+
+### Modalità debug e release
+
+La configurazione supporta due profili:
+
+- `release`: log informativi e intervallo di monitoraggio normale.
+- `debug`: log dettagliati, controlli più frequenti e database separato `instance/lan_watchdog-debug.db`.
+
+Su Windows è possibile usare i programmi di avvio inclusi:
+
+```bat
+run_debug.bat
+run_release.bat
+```
+
+In alternativa, impostare il profilo tramite ambiente:
+
+```bash
+LAN_WATCHDOG_PROFILE=debug python app.py
+LAN_WATCHDOG_PROFILE=release python app.py
+```
 
 ## 8. Database
 
@@ -312,7 +341,7 @@ sudo systemctl restart lan-watchdog
 Verificare la connettività dal Raspberry Pi:
 
 ```bash
-ping -c 4 192.168.1.152
+ping -c 4 IP_DEL_DISPOSITIVO
 ```
 
 Sostituire l'indirizzo IP con quello del dispositivo da controllare.
