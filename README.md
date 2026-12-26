@@ -142,6 +142,24 @@ Cartella sul Raspberry Pi:
 
 La configurazione SFTP utilizza `uploadOnSave: true`.
 
+La dashboard è realizzata in React. Dopo aver modificato i file in `frontend/src`,
+ricompilare gli asset prima di sincronizzarli:
+
+```powershell
+npm install
+npm run build
+```
+
+Il bundle prodotto in `static/react/` è servito da Flask e usa nomi versionati.
+La cartella generata resta inclusa in Git e nel trasferimento SFTP; non escludere
+`static/react/`. `node_modules/` invece è ignorata da Git e SFTP. Dopo ogni build,
+sincronizzare il progetto con `SFTP: Sync Local -> Remote` e riavviare il servizio.
+Per sviluppo interattivo, avviare Flask e usare `npm run dev` in un secondo terminale.
+
+La pagina separata `/settings` contiene lo switch dei ping e la preferenza per
+posizionare a sinistra o a destra gli avvisi di dispositivo offline. La posizione
+viene salvata nel database SQLite.
+
 Di conseguenza, quando viene salvato un file in VS Code, questo viene trasferito automaticamente sul Raspberry Pi.
 
 ### Avviare SFTP e inviare i file
@@ -177,6 +195,7 @@ File esclusi dal trasferimento:
 .git
 __pycache__
 .venv
+node_modules
 instance
 logs
 *.pyc

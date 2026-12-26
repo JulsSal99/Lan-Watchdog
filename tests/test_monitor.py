@@ -3,8 +3,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from database import Database
-from monitor import NetworkMonitor
+from lan_watchdog.database import Database
+from lan_watchdog.monitor import NetworkMonitor
 
 
 class MonitorTransitionTests(unittest.TestCase):
@@ -19,7 +19,7 @@ class MonitorTransitionTests(unittest.TestCase):
         self.temp_dir.cleanup()
 
     def check_with_results(self, results):
-        with patch("monitor.ping_host", side_effect=results):
+        with patch("lan_watchdog.monitor.ping_host", side_effect=results):
             for _ in results:
                 self.monitor._check_device(self.devices[0])
 
@@ -36,7 +36,7 @@ class MonitorTransitionTests(unittest.TestCase):
 
     def test_paused_monitor_does_not_send_ping_or_record_check(self):
         self.monitor.set_enabled(False)
-        with patch("monitor.ping_host") as ping:
+        with patch("lan_watchdog.monitor.ping_host") as ping:
             self.monitor._check_device(self.devices[0])
 
         ping.assert_not_called()
@@ -61,7 +61,7 @@ class MonitorTransitionTests(unittest.TestCase):
         self.assertIsNone(down_events[0]["ended_at"])
 
     def test_persistent_failure_logs_only_the_down_transition(self):
-        with self.assertLogs("monitor", level="WARNING") as captured:
+        with self.assertLogs("lan_watchdog.monitor", level="WARNING") as captured:
             self.check_with_results([0.42, None, None, None])
 
         self.assertEqual(len(captured.records), 1)
@@ -71,7 +71,7 @@ class MonitorTransitionTests(unittest.TestCase):
         self.check_with_results([0.42, None, None])
         restarted_database = Database(self.database_path, self.devices)
         restarted_monitor = NetworkMonitor(restarted_database, self.devices)
-        with patch("monitor.ping_host", return_value=1.25):
+        with patch("lan_watchdog.monitor.ping_host", return_value=1.25):
             restarted_monitor._check_device(self.devices[0])
 
         events = restarted_database.get_events(period_seconds=None, per_page=20)[

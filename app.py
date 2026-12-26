@@ -1,18 +1,21 @@
 import csv
 import io
+import json
 import logging
+import os
 import signal
 import time
 from datetime import datetime, timezone
 
-from flask import Flask, Response, jsonify, render_template, request
+from flask import Flask, Response, jsonify, render_template, request, url_for
 from waitress import create_server
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from config import Config
-from database import Database
-from monitor import NetworkMonitor
+from lan_watchdog.database import Database
+from lan_watchdog.diagnostics import diagnose
+from lan_watchdog.monitor import NetworkMonitor
 
 logging.basicConfig(
     level=getattr(logging, Config.LOGGING_LEVEL, logging.INFO),
@@ -45,43 +48,45 @@ HISTORY_RANGES = {"1h": 3600, "6h": 21600, "24h": 86400}
 EVENT_PERIODS = {"24h": 86400, "7d": 604800, "30d": 2592000}
 
 
-def diagnose(devices):
-    statuses = {device["id"]: device["current_status"] for device in devices}
-    dell = statuses.get("dell-ud22", "UNKNOWN")
-    router = statuses.get("router-bridge", "UNKNOWN")
-    gateway = statuses.get("gateway", "UNKNOWN")
-    internet = statuses.get("internet", "UNKNOWN")
-    known = [status for status in statuses.values() if status != "UNKNOWN"]
-    if not known:
-        return "In attesa delle prime misurazioni: nessuna diagnosi disponibile."
-    if all(status == "DOWN" for status in statuses.values()):
-        return "Tutti gli endpoint risultano DOWN: possibile problema della Raspberry o della connettività generale."
-    if dell == "DOWN" and router == "DOWN":
-        return "Dell UD22 e router bridge risultano DOWN: possibile problema della rete locale."
-    if dell == "DOWN" and all(
-        statuses.get(key) == "UP" for key in ("router-bridge", "gateway", "internet")
-    ):
-        return "Solo Dell UD22 risulta DOWN: possibile problema della docking station, del collegamento Ethernet o del PC. Un ping fallito non prova che sia scollegato."
-    if internet == "DOWN" and all(
-        statuses.get(key) == "UP" for key in ("dell-ud22", "router-bridge", "gateway")
-    ):
-        return "Solo Internet risulta DOWN: possibile problema della connessione Internet o del routing esterno."
-    if gateway == "DOWN" and router == "UP":
-        return "Il gateway risulta DOWN mentre il router bridge risponde: possibile problema del gateway o del suo percorso di rete."
-    if "DOWN" in known:
-        return "Rilevati endpoint non raggiungibili: verificare rete e dispositivo interessato; la diagnosi è indicativa."
-    if "UNKNOWN" in statuses.values():
-        return "Misurazioni in corso: la diagnosi sarà più affidabile quando tutti gli endpoint saranno stati controllati."
-    return "Tutti gli endpoint monitorati risultano UP."
-
-
 def _json_error(message, code):
     return jsonify({"error": message}), code
 
 
 @app.get("/")
 def index():
-    return render_template("index.html")
+    return _render_frontend()
+
+
+@app.get("/settings")
+def settings_page():
+    return _render_frontend()
+
+
+def _render_frontend():
+    manifest_path = os.path.join(app.static_folder, "react", "manifest.json")
+    try:
+        with open(manifest_path, "r", encoding="utf-8") as manifest_file:
+            manifest = json.load(manifest_file)
+    except (OSError, json.JSONDecodeError):
+        LOGGER.exception("Unable to load the React dashboard build manifest")
+        return "Dashboard React non compilata. Eseguire npm run build.", 503
+
+    entry = manifest.get("index.html")
+    if not entry or "file" not in entry:
+        LOGGER.error("React dashboard manifest has no index.html entry")
+        return "Build della dashboard React non valido.", 503
+    return render_template(
+        "index.html",
+        api_root=url_for("api_status").rsplit("/", 1)[0],
+        app_root=url_for("index"),
+        settings_root=url_for("settings_page"),
+        icon_root=url_for("static", filename="icons/"),
+        script_url=url_for("static", filename=f"react/{entry['file']}"),
+        style_urls=[
+            url_for("static", filename=f"react/{style}")
+            for style in entry.get("css", [])
+        ],
+    )
 
 
 @app.get("/api/status")
@@ -91,6 +96,7 @@ def api_status():
         {
             "monitoring": monitor.running,
             "monitoring_enabled": monitor.enabled,
+            "notification_position": database.get_notification_position(),
             "server_time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "overall_status": (
                 "UNKNOWN"
@@ -105,6 +111,34 @@ def api_status():
             "devices": devices,
         }
     )
+
+
+@app.route("/api/settings", methods=["GET", "PUT"])
+def api_settings():
+    if request.method == "GET":
+        try:
+            return jsonify(
+                {
+                    "notification_position": database.get_notification_position(),
+                    "monitoring_enabled": monitor.enabled,
+                }
+            )
+        except Exception:
+            LOGGER.exception("Unable to read application settings")
+            return _json_error("Impossibile leggere le impostazioni.", 500)
+
+    data = request.get_json(silent=True)
+    position = data.get("notification_position") if isinstance(data, dict) else None
+    if not isinstance(position, str) or position not in ("left", "right"):
+        return _json_error(
+            "notification_position deve essere 'left' oppure 'right'.", 400
+        )
+    try:
+        database.set_notification_position(position)
+        return jsonify({"notification_position": position})
+    except Exception:
+        LOGGER.exception("Unable to save application settings")
+        return _json_error("Impossibile salvare le impostazioni.", 500)
 
 
 @app.post("/api/settings/monitoring")

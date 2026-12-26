@@ -8,8 +8,8 @@ _APP_IMPORT_TEMP = tempfile.TemporaryDirectory()
 Config.DATABASE_PATH = os.path.join(_APP_IMPORT_TEMP.name, "app-import.db")
 
 import app as application
-from database import Database
-from monitor import NetworkMonitor
+from lan_watchdog.database import Database
+from lan_watchdog.monitor import NetworkMonitor
 
 
 class ApiTests(unittest.TestCase):
@@ -32,6 +32,7 @@ class ApiTests(unittest.TestCase):
     def test_required_api_endpoints_return_json(self):
         for path in (
             "/api/status",
+            "/api/settings",
             "/api/history",
             "/api/events",
             "/api/summary",
@@ -41,17 +42,47 @@ class ApiTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.mimetype, "application/json")
 
+        status = self.client.get("/api/status").get_json()
+        self.assertEqual(status["notification_position"], "right")
+
     def test_homepage_references_a_served_favicon(self):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"/static/favicon.svg", response.data)
         self.assertIn(b'name="icon-root"', response.data)
-        self.assertIn(b'id="monitoringToggle"', response.data)
+        self.assertIn(b'<div id="root"></div>', response.data)
+        self.assertIn(b"/static/react/assets/index-", response.data)
 
         favicon = self.client.get("/static/favicon.svg")
         self.assertEqual(favicon.status_code, 200)
         self.assertEqual(favicon.mimetype, "image/svg+xml")
         favicon.close()
+
+    def test_settings_page_is_separate_from_dashboard(self):
+        response = self.client.get("/settings")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'name="settings-root" content="/settings"', response.data)
+
+    def test_homepage_serves_built_react_entrypoint(self):
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 200)
+        html = response.get_data(as_text=True)
+        script_path = html.split(
+            'type="module" src="', 1
+        )[1].split('"', 1)[0]
+        style_path = html.split(
+            'rel="stylesheet" href="', 1
+        )[1].split('"', 1)[0]
+
+        script = self.client.get(script_path)
+        style = self.client.get(style_path)
+
+        self.assertEqual(script.status_code, 200)
+        self.assertIn("javascript", script.mimetype)
+        self.assertEqual(style.status_code, 200)
+        self.assertEqual(style.mimetype, "text/css")
+        script.close()
+        style.close()
 
     def test_device_category_icons_are_served(self):
         for category in (
@@ -73,10 +104,10 @@ class ApiTests(unittest.TestCase):
     def test_homepage_links_preserve_mounted_application_prefix(self):
         response = self.client.get("/", headers={"X-Forwarded-Prefix": "/tests"})
         self.assertEqual(response.status_code, 200)
-        self.assertIn(b'href="/tests/"', response.data)
+        self.assertIn(b'name="app-root" content="/tests/"', response.data)
         self.assertIn(b'content="/tests/api"', response.data)
-        self.assertIn(b'href="/tests/api/export/csv"', response.data)
-        self.assertIn(b'href="/tests/static/css/style.css"', response.data)
+        self.assertIn(b'src="/tests/static/react/assets/index-', response.data)
+        self.assertIn(b'href="/tests/static/react/assets/index-', response.data)
 
     def test_prefixed_static_asset_is_served_when_proxy_preserves_uri(self):
         response = self.client.get(
@@ -127,6 +158,27 @@ class ApiTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 400)
         self.assertTrue(application.monitor.enabled)
+
+    def test_notification_position_setting_persists_and_validates(self):
+        response = self.client.get("/api/settings")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["notification_position"], "right")
+
+        response = self.client.put(
+            "/api/settings", json={"notification_position": "left"}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["notification_position"], "left")
+        self.assertEqual(self.database.get_notification_position(), "left")
+
+        response = self.client.put(
+            "/api/settings", json={"notification_position": "top"}
+        )
+        self.assertEqual(response.status_code, 400)
+        response = self.client.put(
+            "/api/settings", json={"notification_position": []}
+        )
+        self.assertEqual(response.status_code, 400)
 
     def test_application_import_and_api_use_temporary_database(self):
         self.assertEqual(application.database.path, self.database.path)

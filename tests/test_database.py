@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from database import Database
+from lan_watchdog.database import Database
 
 
 class DatabaseTests(unittest.TestCase):
@@ -26,6 +26,7 @@ class DatabaseTests(unittest.TestCase):
                 )
             }
             self.assertTrue({"devices", "measurements", "events"} <= tables)
+            self.assertIn("app_settings", tables)
 
         devices = self.database.get_devices()
         self.assertEqual(len(devices), 1)
@@ -51,6 +52,18 @@ class DatabaseTests(unittest.TestCase):
         device = database.get_devices()[0]
 
         self.assertEqual(device["category"], "laptop")
+
+    def test_notification_position_defaults_and_persists(self):
+        self.assertEqual(self.database.get_notification_position(), "right")
+
+        self.database.set_notification_position("left")
+
+        restarted_database = Database(self.database_path, self.devices)
+        self.assertEqual(restarted_database.get_notification_position(), "left")
+
+    def test_notification_position_rejects_unknown_values(self):
+        with self.assertRaises(ValueError):
+            self.database.set_notification_position("top")
 
     def test_get_devices_returns_only_configured_devices_in_config_order(self):
         devices = [

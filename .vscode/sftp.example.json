@@ -13,6 +13,7 @@
     ".git",
     "__pycache__",
     ".venv",
+    "node_modules",
     "instance",
     "logs",
     "*.pyc"
