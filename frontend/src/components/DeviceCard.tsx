@@ -1,9 +1,16 @@
+import type { CSSProperties } from "react";
 import { categories, palette } from "../lib/constants.js";
 import { localTime, statusClass } from "../lib/format.js";
 import { iconRoot } from "../lib/api.js";
+import type { Device } from "../models/dashboard";
 
-export default function DeviceCard({ device, index }) {
-  const color = palette[index % palette.length];
+interface DeviceCardProps {
+  device: Device;
+  index: number;
+}
+
+export default function DeviceCard({ device, index }: DeviceCardProps) {
+  const color = palette[index % palette.length] ?? "#4c9aff";
   const css = statusClass(device.current_status);
   const label = device.current_status === "UNKNOWN"
     ? "IN ATTESA"
@@ -15,11 +22,14 @@ export default function DeviceCard({ device, index }) {
   const loss = device.last_check
     ? `${Number(device.packet_loss || 0).toFixed(1)}%`
     : "—";
-  const category = categories.has(device.category)
+  const category = device.category && categories.has(device.category)
     ? device.category
     : "generico";
+  const cardStyle: CSSProperties & { "--device-color": string } = {
+    "--device-color": color
+  };
   return (
-    <article className={`device-card ${css}`} style={{ "--device-color": color }}>
+    <article className={`device-card ${css}`} style={cardStyle}>
       <div className="device-card-top">
         <div className="device-heading">
           <img

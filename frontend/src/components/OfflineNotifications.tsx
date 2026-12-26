@@ -1,8 +1,16 @@
+import type { NotificationPosition, OfflineNotification } from "../models/dashboard";
+
+interface OfflineNotificationsProps {
+  notifications: OfflineNotification[];
+  position: NotificationPosition;
+  onDismiss: (id: number) => void;
+}
+
 export default function OfflineNotifications({
   notifications,
   position,
   onDismiss
-}) {
+}: OfflineNotificationsProps) {
   if (!notifications.length) return null;
   return (
     <aside className={`offline-notifications ${position}`} aria-live="assertive">

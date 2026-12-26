@@ -1,12 +1,23 @@
-import { ComparisonChart, LineChart } from "../charts/CanvasCharts.jsx";
+import { ComparisonChart, LineChart } from "../charts/CanvasCharts.tsx";
+import type { ChartSeries, HistoryRange } from "../../models/dashboard";
 
-export default function HistorySection({ chartSeries, range, onRangeChange }) {
+interface HistorySectionProps {
+  chartSeries: ChartSeries[];
+  range: HistoryRange;
+  onRangeChange: (range: HistoryRange) => void;
+}
+
+export default function HistorySection({
+  chartSeries,
+  range,
+  onRangeChange
+}: HistorySectionProps) {
   return (
     <section aria-labelledby="historyTitle">
       <div className="section-heading">
         <div><p className="eyebrow">ANDAMENTO</p><h2 id="historyTitle">Storico misurazioni</h2></div>
         <label className="select-wrap"><span className="sr-only">Intervallo grafici</span>
-          <select value={range} onChange={(event) => onRangeChange(event.target.value)}>
+          <select value={range} onChange={(event) => onRangeChange(event.target.value as HistoryRange)}>
             <option value="1h">Ultima ora</option>
             <option value="6h">Ultime 6 ore</option>
             <option value="24h">Ultime 24 ore</option>

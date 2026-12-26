@@ -1,6 +1,11 @@
-import DeviceCard from "../DeviceCard.jsx";
+import DeviceCard from "../DeviceCard.tsx";
+import type { Device } from "../../models/dashboard";
 
-export default function DeviceSection({ devices }) {
+interface DeviceSectionProps {
+  devices: Device[];
+}
+
+export default function DeviceSection({ devices }: DeviceSectionProps) {
   return (
     <section aria-labelledby="devicesTitle">
       <div className="section-heading">

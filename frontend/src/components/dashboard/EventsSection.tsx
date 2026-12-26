@@ -1,5 +1,22 @@
+import type { Dispatch, SetStateAction } from "react";
 import { apiRoot } from "../../lib/api.js";
 import { duration, localTime } from "../../lib/format.js";
+import type {
+  Device,
+  EventPeriod,
+  EventsResponse
+} from "../../models/dashboard";
+
+interface EventsSectionProps {
+  devices: Device[];
+  events: EventsResponse | null;
+  eventDevice: string;
+  eventPeriod: EventPeriod;
+  page: number;
+  onDeviceChange: (deviceId: string) => void;
+  onPeriodChange: (period: EventPeriod) => void;
+  onPageChange: Dispatch<SetStateAction<number>>;
+}
 
 export default function EventsSection({
   devices,
@@ -10,7 +27,7 @@ export default function EventsSection({
   onDeviceChange,
   onPeriodChange,
   onPageChange
-}) {
+}: EventsSectionProps) {
   return (
     <section aria-labelledby="eventsTitle">
       <div className="section-heading events-heading">
@@ -28,7 +45,7 @@ export default function EventsSection({
           </label>
           <label className="select-wrap">
             <span className="sr-only">Filtra per periodo</span>
-            <select value={eventPeriod} onChange={(event) => onPeriodChange(event.target.value)}>
+            <select value={eventPeriod} onChange={(event) => onPeriodChange(event.target.value as EventPeriod)}>
               <option value="24h">Ultime 24 ore</option>
               <option value="7d">Ultimi 7 giorni</option>
               <option value="30d">Ultimi 30 giorni</option>
@@ -41,7 +58,7 @@ export default function EventsSection({
             <thead><tr><th>Evento</th><th>Dispositivo</th><th>Inizio</th><th>Fine</th><th>Durata</th><th>Stato</th></tr></thead>
             <tbody>
               {!events?.events.length ? (
-                <tr><td colSpan="6" className="empty-state">{events ? "Nessun evento nel periodo selezionato." : "Caricamento eventi…"}</td></tr>
+                <tr><td colSpan={6} className="empty-state">{events ? "Nessun evento nel periodo selezionato." : "Caricamento eventi…"}</td></tr>
               ) : events.events.map((event) => {
                 const down = event.event_type === "DOWN";
                 const open = down && !event.ended_at;

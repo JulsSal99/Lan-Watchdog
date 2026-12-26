@@ -1,13 +1,20 @@
 import { useEffect, useRef } from "react";
+import type { DependencyList } from "react";
 import { palette } from "../../lib/constants.js";
+import type { ChartSeries } from "../../models/dashboard";
 
-function drawLineChart(canvas, datasets, fixedRange) {
+function drawLineChart(
+  canvas: HTMLCanvasElement,
+  datasets: ChartSeries[],
+  fixedRange: boolean
+) {
   const rect = canvas.getBoundingClientRect();
   if (!rect.width || !rect.height) return;
   const ratio = window.devicePixelRatio || 1;
   canvas.width = Math.round(rect.width * ratio);
   canvas.height = Math.round(rect.height * ratio);
   const ctx = canvas.getContext("2d");
+  if (!ctx) return;
   ctx.scale(ratio, ratio);
   const width = rect.width;
   const height = rect.height;
@@ -15,7 +22,9 @@ function drawLineChart(canvas, datasets, fixedRange) {
   const plotWidth = width - margin.left - margin.right;
   const plotHeight = height - margin.top - margin.bottom;
   const values = datasets.flatMap((series) =>
-    series.values.filter((value) => value !== null && Number.isFinite(value))
+    series.values.filter(
+      (value): value is number => value !== null && Number.isFinite(value)
+    )
   );
   if (!values.length) {
     ctx.fillStyle = "#718096";
@@ -93,20 +102,21 @@ function drawLineChart(canvas, datasets, fixedRange) {
   });
 }
 
-function drawComparison(canvas, series) {
+function drawComparison(canvas: HTMLCanvasElement, series: ChartSeries[]): void {
   const rect = canvas.getBoundingClientRect();
   if (!rect.width || !rect.height) return;
   const ratio = window.devicePixelRatio || 1;
   canvas.width = Math.round(rect.width * ratio);
   canvas.height = Math.round(rect.height * ratio);
   const ctx = canvas.getContext("2d");
+  if (!ctx) return;
   ctx.scale(ratio, ratio);
   const width = rect.width;
   const height = rect.height;
   const margin = { left: 38, right: 12, top: 12, bottom: 25 };
   const values = series.map((item) => {
     const valid = item.values.filter(
-      (value) => value !== null && Number.isFinite(value)
+      (value): value is number => value !== null && Number.isFinite(value)
     );
     return valid.length
       ? valid.reduce((sum, value) => sum + value, 0) / valid.length
@@ -173,8 +183,11 @@ function drawComparison(canvas, series) {
   }
 }
 
-function useCanvasDraw(drawChart, dependencies) {
-  const canvasRef = useRef(null);
+function useCanvasDraw(
+  drawChart: (canvas: HTMLCanvasElement) => void,
+  dependencies: DependencyList
+) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return undefined;
@@ -191,7 +204,17 @@ function useCanvasDraw(drawChart, dependencies) {
   return canvasRef;
 }
 
-export function LineChart({ datasets, fixedRange, label }) {
+interface LineChartProps {
+  datasets: ChartSeries[];
+  fixedRange: boolean;
+  label: string;
+}
+
+export function LineChart({
+  datasets,
+  fixedRange,
+  label
+}: LineChartProps) {
   const canvasRef = useCanvasDraw(
     (canvas) => drawLineChart(canvas, datasets, fixedRange),
     [datasets, fixedRange]
@@ -199,7 +222,11 @@ export function LineChart({ datasets, fixedRange, label }) {
   return <canvas ref={canvasRef} aria-label={label} />;
 }
 
-export function ComparisonChart({ series }) {
+interface ComparisonChartProps {
+  series: ChartSeries[];
+}
+
+export function ComparisonChart({ series }: ComparisonChartProps) {
   const canvasRef = useCanvasDraw(
     (canvas) => drawComparison(canvas, series),
     [series]

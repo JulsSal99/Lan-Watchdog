@@ -1,10 +1,17 @@
 import { useEffect, useState } from "react";
-import AppHeader from "../components/AppHeader.jsx";
+import AppHeader from "../components/AppHeader.tsx";
 import { appRoot, apiRoot, fetchJson } from "../lib/api.js";
 import { renderMonitoringState } from "../lib/format.js";
+import type {
+  MonitoringUpdateResponse,
+  NotificationPosition,
+  SettingsResponse,
+  StatusResponse
+} from "../models/dashboard";
 
 export default function SettingsPage() {
-  const [notificationPosition, setNotificationPosition] = useState("right");
+  const [notificationPosition, setNotificationPosition] =
+    useState<NotificationPosition>("right");
   const [monitorEnabled, setMonitorEnabled] = useState(true);
   const [monitorRunning, setMonitorRunning] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -19,14 +26,22 @@ export default function SettingsPage() {
       fetchJson(`${apiRoot}/settings`),
       fetchJson(`${apiRoot}/status`)
     ])
-      .then(([settings, status]) => {
+      .then(([settingsResult, statusResult]) => {
         if (!active) return;
+        const settings = settingsResult as SettingsResponse;
+        const status = statusResult as StatusResponse;
         setNotificationPosition(settings.notification_position);
         setMonitorEnabled(settings.monitoring_enabled);
         setMonitorRunning(status.monitoring);
       })
       .catch((loadError) => {
-        if (active) setError(loadError.message || "Impossibile caricare le impostazioni.");
+        if (active) {
+          setError(
+            loadError instanceof Error && loadError.message
+              ? loadError.message
+              : "Impossibile caricare le impostazioni."
+          );
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -45,43 +60,53 @@ export default function SettingsPage() {
     return () => window.clearTimeout(timeout);
   }, [error, saved]);
 
-  async function changeMonitoring(enabled) {
+  async function changeMonitoring(enabled: boolean): Promise<void> {
     setMonitorEnabled(enabled);
     setMonitorBusy(true);
     try {
-      const result = await fetchJson(`${apiRoot}/settings/monitoring`, {
+      const result = (await fetchJson(`${apiRoot}/settings/monitoring`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ enabled })
-      });
+      })) as MonitoringUpdateResponse;
       setMonitorEnabled(result.enabled);
       setMonitorRunning(result.monitoring);
       setError("");
     } catch (requestError) {
       setMonitorEnabled(!enabled);
-      setError(requestError.message || "Impossibile modificare lo stato dei ping.");
+      setError(
+        requestError instanceof Error && requestError.message
+          ? requestError.message
+          : "Impossibile modificare lo stato dei ping."
+      );
     } finally {
       setMonitorBusy(false);
     }
   }
 
-  async function changePosition(position) {
+  async function changePosition(
+    position: NotificationPosition
+  ): Promise<void> {
     const previousPosition = notificationPosition;
     setNotificationPosition(position);
     setPositionBusy(true);
     setSaved(false);
     try {
-      const result = await fetchJson(`${apiRoot}/settings`, {
+      const result = (await fetchJson(`${apiRoot}/settings`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ notification_position: position })
-      });
+      })) as Pick<SettingsResponse, "notification_position">;
       setNotificationPosition(result.notification_position);
       setError("");
       setSaved(true);
     } catch (requestError) {
       setNotificationPosition(previousPosition);
-      setError(requestError.message || "Impossibile salvare la posizione degli avvisi.");
+      setError(
+        requestError instanceof Error && requestError.message
+          ? requestError.message
+          : "Impossibile salvare la posizione degli avvisi."
+      );
     } finally {
       setPositionBusy(false);
     }
@@ -126,10 +151,10 @@ export default function SettingsPage() {
               <p>Gli avvisi compaiono quando un dispositivo risulta offline.</p>
             </div>
             <div className="settings-choice-group" role="radiogroup" aria-label="Posizione delle notifiche">
-              {[
+              {([
                 ["left", "Sinistra"],
                 ["right", "Destra"]
-              ].map(([position, label]) => (
+              ] as const).map(([position, label]) => (
                 <label className={`settings-choice ${notificationPosition === position ? "selected" : ""}`} key={position}>
                   <input
                     type="radio"

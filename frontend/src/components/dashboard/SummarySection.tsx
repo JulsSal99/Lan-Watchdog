@@ -1,6 +1,11 @@
 import { duration, localTime, percent } from "../../lib/format.js";
+import type { SummaryResponse } from "../../models/dashboard";
 
-export default function SummarySection({ summary }) {
+interface SummarySectionProps {
+  summary: SummaryResponse | null;
+}
+
+export default function SummarySection({ summary }: SummarySectionProps) {
   return (
     <section aria-labelledby="summaryTitle">
       <div className="section-heading">

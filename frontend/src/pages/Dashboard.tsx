@@ -1,28 +1,47 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import AppHeader from "../components/AppHeader.jsx";
-import OfflineNotifications from "../components/OfflineNotifications.jsx";
-import DeviceSection from "../components/dashboard/DeviceSection.jsx";
-import EventsSection from "../components/dashboard/EventsSection.jsx";
-import HistorySection from "../components/dashboard/HistorySection.jsx";
-import SummarySection from "../components/dashboard/SummarySection.jsx";
+import AppHeader from "../components/AppHeader.tsx";
+import OfflineNotifications from "../components/OfflineNotifications.tsx";
+import DeviceSection from "../components/dashboard/DeviceSection.tsx";
+import EventsSection from "../components/dashboard/EventsSection.tsx";
+import HistorySection from "../components/dashboard/HistorySection.tsx";
+import SummarySection from "../components/dashboard/SummarySection.tsx";
 import { apiRoot, fetchJson } from "../lib/api.js";
 import { palette } from "../lib/constants.js";
 import { localTime, statusClass } from "../lib/format.js";
+import type {
+  ChartSeries,
+  DeviceState,
+  EventPeriod,
+  EventsResponse,
+  HistoryPoint,
+  HistoryRange,
+  HistoryResponse,
+  NotificationPosition,
+  OfflineNotification,
+  OverallState,
+  StatusResponse,
+  SummaryResponse
+} from "../models/dashboard";
+
+function errorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message ? error.message : fallback;
+}
 
 export default function Dashboard() {
-  const [status, setStatus] = useState(null);
-  const [summary, setSummary] = useState(null);
-  const [history, setHistory] = useState(null);
-  const [range, setRange] = useState("1h");
-  const [events, setEvents] = useState(null);
+  const [status, setStatus] = useState<StatusResponse | null>(null);
+  const [summary, setSummary] = useState<SummaryResponse | null>(null);
+  const [history, setHistory] = useState<HistoryResponse | null>(null);
+  const [range, setRange] = useState<HistoryRange>("1h");
+  const [events, setEvents] = useState<EventsResponse | null>(null);
   const [eventDevice, setEventDevice] = useState("");
-  const [eventPeriod, setEventPeriod] = useState("30d");
-  const [page, setPage] = useState(1);
-  const [notificationPosition, setNotificationPosition] = useState("right");
-  const [notifications, setNotifications] = useState([]);
+  const [eventPeriod, setEventPeriod] = useState<EventPeriod>("30d");
+  const [page, setPage] = useState<number>(1);
+  const [notificationPosition, setNotificationPosition] =
+    useState<NotificationPosition>("right");
+  const [notifications, setNotifications] = useState<OfflineNotification[]>([]);
   const [error, setError] = useState("");
-  const previousStatuses = useRef(null);
-  const notificationSequence = useRef(0);
+  const previousStatuses = useRef<Record<string, DeviceState> | null>(null);
+  const notificationSequence = useRef<number>(0);
 
   useEffect(() => {
     if (!error) return undefined;
@@ -45,7 +64,7 @@ export default function Dashboard() {
     let active = true;
     const load = async () => {
       try {
-        const result = await fetchJson(`${apiRoot}/status`);
+        const result = (await fetchJson(`${apiRoot}/status`)) as StatusResponse;
         if (active) {
           setStatus(result);
           const position = result.notification_position === "left" ? "left" : "right";
@@ -66,13 +85,20 @@ export default function Dashboard() {
               }))
             ]);
           }
-          previousStatuses.current = Object.fromEntries(
-            result.devices.map((device) => [device.id, device.current_status])
-          );
+          previousStatuses.current = result.devices.reduce<
+            Record<string, DeviceState>
+          >((statuses, device) => {
+            statuses[device.id] = device.current_status;
+            return statuses;
+          }, {});
           setError("");
         }
       } catch (loadError) {
-        if (active) setError(loadError.message || "Errore di comunicazione con il server.");
+        if (active) {
+          setError(
+            errorMessage(loadError, "Errore di comunicazione con il server.")
+          );
+        }
       }
     };
     load();
@@ -88,8 +114,10 @@ export default function Dashboard() {
     const load = async () => {
       try {
         const [summaryResult, historyResult] = await Promise.all([
-          fetchJson(`${apiRoot}/summary`),
-          fetchJson(`${apiRoot}/history?range=${encodeURIComponent(range)}`)
+          fetchJson(`${apiRoot}/summary`) as Promise<SummaryResponse>,
+          fetchJson(
+            `${apiRoot}/history?range=${encodeURIComponent(range)}`
+          ) as Promise<HistoryResponse>
         ]);
         if (active) {
           setSummary(summaryResult);
@@ -97,7 +125,11 @@ export default function Dashboard() {
           setError("");
         }
       } catch (loadError) {
-        if (active) setError(loadError.message || "Errore di comunicazione con il server.");
+        if (active) {
+          setError(
+            errorMessage(loadError, "Errore di comunicazione con il server.")
+          );
+        }
       }
     };
     load();
@@ -118,13 +150,19 @@ export default function Dashboard() {
         per_page: "20"
       });
       try {
-        const result = await fetchJson(`${apiRoot}/events?${params.toString()}`);
+        const result = (await fetchJson(
+          `${apiRoot}/events?${params.toString()}`
+        )) as EventsResponse;
         if (active) {
           setEvents(result);
           setError("");
         }
       } catch (loadError) {
-        if (active) setError(loadError.message || "Errore di comunicazione con il server.");
+        if (active) {
+          setError(
+            errorMessage(loadError, "Errore di comunicazione con il server.")
+          );
+        }
       }
     };
     load();
@@ -135,19 +173,17 @@ export default function Dashboard() {
     };
   }, [eventDevice, eventPeriod, page]);
 
-  const devices = status?.devices || [];
-  const chartSeries = useMemo(() => {
+  const devices = status?.devices ?? [];
+  const chartSeries = useMemo<ChartSeries[]>(() => {
     if (!history) return [];
-    const buckets = [
-      ...new Map(
-        history.series.map((point) => [point.bucket, point.timestamp])
-      )
-    ].sort((a, b) => a[0] - b[0]);
+    const buckets = [...new Map<number, string>(
+      history.series.map((point) => [point.bucket, point.timestamp] as const)
+    )].sort(([left], [right]) => left - right);
     return devices.map((device, index) => {
-      const points = new Map(
+      const points = new Map<number, HistoryPoint>(
         history.series
           .filter((point) => point.device_id === device.id)
-          .map((point) => [point.bucket, point])
+          .map((point) => [point.bucket, point] as const)
       );
       return {
         device,
@@ -171,23 +207,23 @@ export default function Dashboard() {
     });
   }, [devices, history]);
 
-  function changeEventDevice(value) {
+  function changeEventDevice(value: string): void {
     setEventDevice(value);
     setPage(1);
   }
 
-  function changeEventPeriod(value) {
+  function changeEventPeriod(value: EventPeriod): void {
     setEventPeriod(value);
     setPage(1);
   }
 
-  const overallLabels = {
+  const overallLabels: Record<OverallState, string> = {
     UP: "Tutti i dispositivi UP",
     DOWN: "Problemi rilevati",
     WARNING: "Stato parziale",
     UNKNOWN: "In attesa delle misurazioni"
   };
-  const overallStatus = status?.overall_status || "UNKNOWN";
+  const overallStatus = status?.overall_status ?? "UNKNOWN";
   const overallClass =
     overallStatus === "WARNING" ? "warning" : statusClass(overallStatus);
 
@@ -197,7 +233,7 @@ export default function Dashboard() {
       <OfflineNotifications
         notifications={notifications}
         position={notificationPosition}
-        onDismiss={(id) =>
+        onDismiss={(id: number) =>
           setNotifications((current) =>
             current.filter((item) => item.id !== id)
           )

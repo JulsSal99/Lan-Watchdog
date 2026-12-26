@@ -1,7 +1,16 @@
 import { appRoot, settingsRoot } from "../lib/api.js";
 import { localTime } from "../lib/format.js";
+import type { StatusResponse } from "../models/dashboard";
 
-export default function AppHeader({ settings = false, status }) {
+interface AppHeaderProps {
+  settings?: boolean;
+  status?: StatusResponse | null;
+}
+
+export default function AppHeader({
+  settings = false,
+  status = null
+}: AppHeaderProps) {
   return (
     <header className="topbar">
       <a className="brand" href={appRoot} aria-label="LAN Watchdog, pagina iniziale">
