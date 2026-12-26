@@ -24,6 +24,7 @@ export default function DeviceCard({ device, index }) {
         <div className="device-heading">
           <img
             className="device-icon"
+            title={categories.get(category)?.label || "Generico"}
             src={`${iconRoot}${category}.svg`}
             alt=""
             loading="lazy"

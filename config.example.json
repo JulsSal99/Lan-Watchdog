@@ -1,11 +1,11 @@
 {
   "profile": "release",
   "devices": [
-    {"id": "dell-ud22", "name": "Dell UD22", "ip": "192.168.1.152", "category": "generico"},
-    {"id": "fritz-3000", "name": "FRITZ!Repeater 3000 AX", "ip": "192.168.1.93", "category": "generico"},
-    {"id": "router-bridge", "name": "Router bridge", "ip": "192.168.1.2", "category": "router"},
-    {"id": "gateway", "name": "Gateway", "ip": "192.168.1.1", "category": "router"},
-    {"id": "server", "name": "Server PI5", "ip": "192.168.1.10", "category": "server"},
+    {"id": "dell-ud22", "name": "Dell UD22", "ip": "192.0.2.10", "category": "generico"},
+    {"id": "fritz-3000", "name": "FRITZ!Repeater 3000 AX", "ip": "192.0.2.30", "category": "access-point"},
+    {"id": "router-bridge", "name": "Router bridge", "ip": "192.0.2.20", "category": "access-point"},
+    {"id": "gateway", "name": "Gateway", "ip": "192.0.2.1", "category": "router"},
+    {"id": "server", "name": "Server PI5", "ip": "192.0.2.50", "category": "server"},
     {"id": "internet", "name": "Internet", "ip": "1.1.1.1", "category": "server"}
   ],
   "monitor": {
