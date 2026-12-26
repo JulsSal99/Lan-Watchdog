@@ -53,11 +53,27 @@ def _validate_devices(devices):
     if not isinstance(devices, list) or not devices:
         raise ValueError("At least one configured device is required")
     ids = set()
+    allowed_categories = {
+        "router",
+        "access-point",
+        "pc",
+        "server",
+        "laptop",
+        "pc-fisso",
+        "cellulare",
+        "generico",
+    }
     for device in devices:
         if not isinstance(device, dict):
             raise ValueError("Each device must be a JSON object")
         if not all(device.get(key) for key in ("id", "name", "ip")):
             raise ValueError("Each device requires id, name and ip")
+        category = device.get("category", "generico")
+        if category not in allowed_categories:
+            raise ValueError(
+                f"Unsupported category for device {device['id']}: {category}"
+            )
+        device["category"] = category
         if device["id"] in ids:
             raise ValueError(f"Duplicate device id: {device['id']}")
         ids.add(device["id"])

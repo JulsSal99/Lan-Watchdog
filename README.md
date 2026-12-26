@@ -219,6 +219,11 @@ sudo journalctl -u lan-watchdog -n 40 --no-pager
 
 ## 7. Configurazione dei dispositivi
 
+La sezione **Impostazioni** della dashboard include uno switch per sospendere o
+riprendere in tempo reale i ping di tutti i dispositivi. Quando sono sospesi,
+la dashboard e lo storico restano disponibili e mostrano l'ultima misurazione.
+La preferenza vale fino al riavvio del servizio.
+
 I dispositivi e le impostazioni locali sono definiti in `config.json`.
 All'avvio il programma usa `config.json`; se il file non esiste, usa i valori di `config.example.json`.
 Durante la distribuzione, creare `config.json` copiando l'esempio e modificare solo questo file:
@@ -241,6 +246,25 @@ Parametri principali:
 | Dimensione massima storico dashboard | 240 punti |
 
 Per modificare dispositivi o parametri, intervenire in `config.json` e riavviare il servizio.
+
+Ogni dispositivo può avere una categoria e una relativa icona nella dashboard:
+
+| Categoria | Valore JSON |
+|---|---|
+| Router | `router` |
+| Access point | `access-point` |
+| PC | `pc` |
+| Server | `server` |
+| Laptop | `laptop` |
+| PC fisso | `pc-fisso` |
+| Cellulare | `cellulare` |
+| Generico | `generico` |
+
+Esempio:
+
+```json
+{"id": "dell-ud22", "name": "Dell UD22", "ip": "192.168.1.152", "category": "generico"}
+```
 
 ### Modalità debug e release
 

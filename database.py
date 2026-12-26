@@ -106,7 +106,28 @@ class Database:
                 "last_check, last_success, consecutive_failures "
                 "FROM devices ORDER BY rowid"
             ).fetchall()
-            return [dict(row) for row in rows]
+            rows_by_id = {row["id"]: dict(row) for row in rows}
+            result = []
+            for device in self.devices:
+                item = rows_by_id.get(
+                    device["id"],
+                    {
+                        "id": device["id"],
+                        "name": device["name"],
+                        "ip": device["ip"],
+                        "current_status": "UNKNOWN",
+                        "latency_ms": None,
+                        "packet_loss": 0,
+                        "last_check": None,
+                        "last_success": None,
+                        "consecutive_failures": 0,
+                    },
+                )
+                item["name"] = device["name"]
+                item["ip"] = device["ip"]
+                item["category"] = device.get("category", "generico")
+                result.append(item)
+            return result
 
     def record_check(self, device_id, success, latency_ms, failures, down_threshold):
         checked_at = utc_now()

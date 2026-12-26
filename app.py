@@ -90,6 +90,7 @@ def api_status():
     return jsonify(
         {
             "monitoring": monitor.running,
+            "monitoring_enabled": monitor.enabled,
             "server_time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "overall_status": (
                 "UNKNOWN"
@@ -104,6 +105,19 @@ def api_status():
             "devices": devices,
         }
     )
+
+
+@app.post("/api/settings/monitoring")
+def api_set_monitoring():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get("enabled"), bool):
+        return _json_error("Il parametro enabled deve essere true o false.", 400)
+    try:
+        enabled = monitor.set_enabled(data["enabled"])
+        return jsonify({"enabled": enabled, "monitoring": monitor.running})
+    except Exception:
+        LOGGER.exception("Unable to update monitoring state")
+        return _json_error("Impossibile modificare lo stato dei ping.", 500)
 
 
 @app.get("/api/history")

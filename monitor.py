@@ -54,8 +54,11 @@ class NetworkMonitor:
         self.timeout = Config.PING_TIMEOUT_SECONDS
         self.down_threshold = Config.CONSECUTIVE_FAILURES_FOR_DOWN
         self._stop = threading.Event()
+        self._enabled = threading.Event()
+        self._enabled.set()
         self._thread = None
         self._lock = threading.Lock()
+        self._ping_lock = threading.Lock()
         self._checks_since_prune = {item["id"]: 0 for item in self.devices}
         self._checks_since_event_prune = 0
         self._command_errors = {}
@@ -73,7 +76,23 @@ class NetworkMonitor:
             self._thread is not None
             and self._thread.is_alive()
             and not self._stop.is_set()
+            and self._enabled.is_set()
         )
+
+    @property
+    def enabled(self):
+        return self._enabled.is_set()
+
+    def set_enabled(self, enabled):
+        if not isinstance(enabled, bool):
+            raise ValueError("enabled must be a boolean")
+        with self._ping_lock:
+            if enabled:
+                self._enabled.set()
+            else:
+                self._enabled.clear()
+        LOGGER.info("Network monitoring %s", "enabled" if enabled else "paused")
+        return self.enabled
 
     def start(self):
         with self._lock:
@@ -91,6 +110,7 @@ class NetworkMonitor:
 
     def stop(self):
         self._stop.set()
+        self._enabled.set()
         thread = self._thread
         if thread is not None and thread.is_alive():
             thread.join(timeout=self.timeout + 2)
@@ -101,9 +121,11 @@ class NetworkMonitor:
     def _run(self):
         next_run = time.monotonic()
         while not self._stop.is_set():
+            if not self._enabled.wait():
+                continue
             cycle_started = time.monotonic()
             for device in self.devices:
-                if self._stop.is_set():
+                if self._stop.is_set() or not self._enabled.is_set():
                     break
                 try:
                     self._check_device(device)
@@ -123,7 +145,10 @@ class NetworkMonitor:
             device["id"], {"consecutive_failures": 0, "status": "UNKNOWN"}
         )
         try:
-            latency = ping_host(device["ip"], self.timeout)
+            with self._ping_lock:
+                if self._stop.is_set() or not self._enabled.is_set():
+                    return
+                latency = ping_host(device["ip"], self.timeout)
         except PingCommandError as exc:
             message = str(exc)
             if self._command_errors.get(device["id"]) != message:

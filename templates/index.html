@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0b1220">
   <meta name="api-root" content="{{ url_for('api_status').rsplit('/', 1)[0] }}">
+  <meta name="icon-root" content="{{ url_for('static', filename='icons/') }}">
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
   <title>LAN Watchdog</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
@@ -35,6 +36,18 @@
       <section id="diagnosis" class="diagnosis-panel" aria-live="polite">
         <span class="diagnosis-icon" aria-hidden="true">i</span>
         <div><strong>Diagnosi indicativa</strong><p>In attesa delle prime misurazioni: nessuna diagnosi disponibile.</p></div>
+      </section>
+
+      <section aria-labelledby="settingsTitle">
+        <div class="section-heading"><div><p class="eyebrow">CONTROLLO</p><h2 id="settingsTitle">Impostazioni</h2></div></div>
+        <div class="panel settings-panel">
+          <div><strong>Ping di monitoraggio</strong><p id="monitoringSettingHelp">I ping sono attivi per tutti i dispositivi.</p></div>
+          <label class="switch" for="monitoringToggle">
+            <span class="sr-only">Attiva o sospendi i ping di monitoraggio</span>
+            <input id="monitoringToggle" type="checkbox" checked>
+            <span class="switch-track" aria-hidden="true"></span>
+          </label>
+        </div>
       </section>
 
       <section aria-labelledby="devicesTitle">

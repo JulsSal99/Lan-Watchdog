@@ -34,6 +34,14 @@ class MonitorTransitionTests(unittest.TestCase):
         self.assertIsNotNone(device["last_success"])
         self.assertEqual(self.events(), [])
 
+    def test_paused_monitor_does_not_send_ping_or_record_check(self):
+        self.monitor.set_enabled(False)
+        with patch("monitor.ping_host") as ping:
+            self.monitor._check_device(self.devices[0])
+
+        ping.assert_not_called()
+        self.assertIsNone(self.database.get_devices()[0]["last_check"])
+
     def test_single_failed_ping_does_not_create_down_event(self):
         self.check_with_results([0.42, None])
         device = self.database.get_devices()[0]

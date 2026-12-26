@@ -45,11 +45,30 @@ class ApiTests(unittest.TestCase):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"/static/favicon.svg", response.data)
+        self.assertIn(b'name="icon-root"', response.data)
+        self.assertIn(b'id="monitoringToggle"', response.data)
 
         favicon = self.client.get("/static/favicon.svg")
         self.assertEqual(favicon.status_code, 200)
         self.assertEqual(favicon.mimetype, "image/svg+xml")
         favicon.close()
+
+    def test_device_category_icons_are_served(self):
+        for category in (
+            "router",
+            "access-point",
+            "pc",
+            "server",
+            "laptop",
+            "pc-fisso",
+            "cellulare",
+            "generico",
+        ):
+            with self.subTest(category=category):
+                response = self.client.get(f"/static/icons/{category}.svg")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.mimetype, "image/svg+xml")
+                response.close()
 
     def test_homepage_links_preserve_mounted_application_prefix(self):
         response = self.client.get("/", headers={"X-Forwarded-Prefix": "/tests"})
@@ -88,6 +107,26 @@ class ApiTests(unittest.TestCase):
         response = self.client.get("/api/events?per_page=100000")
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.mimetype, "application/json")
+
+    def test_monitoring_setting_can_pause_and_resume_ping_checks(self):
+        response = self.client.post("/api/settings/monitoring", json={"enabled": False})
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.get_json()["enabled"])
+        self.assertFalse(response.get_json()["monitoring"])
+        self.assertFalse(application.monitor.enabled)
+
+        response = self.client.post("/api/settings/monitoring", json={"enabled": True})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.get_json()["enabled"])
+        self.assertFalse(response.get_json()["monitoring"])
+        self.assertTrue(application.monitor.enabled)
+
+    def test_monitoring_setting_rejects_invalid_values(self):
+        response = self.client.post(
+            "/api/settings/monitoring", json={"enabled": "false"}
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue(application.monitor.enabled)
 
     def test_application_import_and_api_use_temporary_database(self):
         self.assertEqual(application.database.path, self.database.path)

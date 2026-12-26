@@ -3,11 +3,16 @@
 
   const palette = ["#4c9aff", "#35c6dc", "#a78bfa", "#f6a94d"];
   const state = { devices: [], history: null, page: 1, pages: 1, errorTimer: null };
-  const apiRoot = document.querySelector('meta[name="api-root"]').content;
+  const metaContent = (name) => document.querySelector(`meta[name="${name}"]`)?.content;
+  const apiRoot = metaContent("api-root") || "/api";
+  const iconRoot = metaContent("icon-root") || `${apiRoot.replace(/\/api$/, "")}/static/icons/`;
   const byId = (id) => document.getElementById(id);
 
-  async function fetchJson(url) {
-    const response = await fetch(url, { headers: { Accept: "application/json" } });
+  async function fetchJson(url, options = {}) {
+    const response = await fetch(url, {
+      ...options,
+      headers: { Accept: "application/json", ...(options.headers || {}) }
+    });
     if (!response.ok) {
       let message = `Richiesta non riuscita (${response.status})`;
       try {
@@ -66,8 +71,10 @@
       const latency = device.current_status === "UP" && device.latency_ms !== null
         ? `${Number(device.latency_ms).toFixed(1)}<small> ms</small>` : "—";
       const loss = device.last_check ? `${Number(device.packet_loss || 0).toFixed(1)}%` : "—";
+      const category = ["router", "access-point", "pc", "server", "laptop", "pc-fisso", "cellulare", "generico"].includes(device.category)
+        ? device.category : "generico";
       return `<article class="device-card ${css}" style="--device-color:${color}">
-        <div class="device-card-top"><div><h3 class="device-name"><span class="device-color-swatch" style="background:${color}" aria-hidden="true"></span>${escapeHtml(device.name)}</h3><span class="device-ip">${escapeHtml(device.ip)}</span></div>
+        <div class="device-card-top"><div class="device-heading"><img class="device-icon" src="${iconRoot}${category}.svg" alt="" loading="lazy"><div><h3 class="device-name">${escapeHtml(device.name)}</h3><span class="device-ip">${escapeHtml(device.ip)}</span></div></div>
           <span class="device-state ${css}"><span class="status-dot ${css}"></span>${label}</span></div>
         <div class="device-latency">${latency}</div>
         <dl class="device-details"><div><dt>Packet loss</dt><dd>${loss}</dd></div>
@@ -87,14 +94,24 @@
     select.value = current;
   }
 
+  function renderMonitoringState(enabled, running) {
+    byId("serviceDot").className = `status-dot ${running ? "up" : enabled ? "down" : "neutral"}`;
+    byId("serviceLabel").textContent = running
+      ? "Monitoraggio attivo" : enabled ? "Monitoraggio non attivo" : "Ping sospesi";
+    byId("monitoringToggle").checked = enabled;
+    byId("monitoringSettingHelp").textContent = enabled
+      ? "I ping sono attivi per tutti i dispositivi."
+      : "Ping sospesi; gli stati mostrati corrispondono all’ultima misurazione.";
+  }
+
   function renderStatus(data) {
     const labels = { UP: "Tutti i dispositivi UP", DOWN: "Problemi rilevati", WARNING: "Stato parziale", UNKNOWN: "In attesa delle misurazioni" };
     const css = statusClass(data.overall_status);
     const badgeClass = data.overall_status === "WARNING" ? "warning" : css;
     byId("overallStatus").className = `overall-badge ${badgeClass}`;
     byId("overallStatus").innerHTML = `<span class="status-dot ${badgeClass}"></span><span>${labels[data.overall_status] || labels.UNKNOWN}</span>`;
-    byId("serviceDot").className = `status-dot ${data.monitoring ? "up" : "down"}`;
-    byId("serviceLabel").textContent = data.monitoring ? "Monitoraggio attivo" : "Monitoraggio non attivo";
+    const monitoringEnabled = data.monitoring_enabled !== false;
+    renderMonitoringState(monitoringEnabled, data.monitoring);
     byId("diagnosis").querySelector("p").textContent = data.diagnosis;
     byId("currentTime").textContent = localTime(data.server_time, false);
     renderDevices(data.devices);
@@ -231,6 +248,25 @@
     const params = new URLSearchParams({ device: byId("eventDevice").value, period: byId("eventPeriod").value, page: String(state.page), per_page: "20" });
     renderEvents(await fetchJson(`${apiRoot}/events?${params.toString()}`));
   }
+  async function setMonitoringEnabled(enabled) {
+    const toggle = byId("monitoringToggle");
+    toggle.disabled = true;
+    try {
+      const result = await fetchJson(`${apiRoot}/settings/monitoring`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled })
+      });
+      toggle.checked = result.enabled;
+      renderMonitoringState(result.enabled, result.monitoring);
+      clearError();
+    } catch (error) {
+      toggle.checked = !enabled;
+      showError(error);
+    } finally {
+      toggle.disabled = false;
+    }
+  }
   async function refreshStatus() { try { await loadStatus(); clearError(); } catch (error) { showError(error); } }
   async function refreshSecondary() {
     try { await Promise.all([loadSummary(), loadHistory()]); clearError(); }
@@ -238,6 +274,9 @@
   }
 
   byId("historyRange").addEventListener("change", () => { loadHistory().catch(showError); });
+  byId("monitoringToggle").addEventListener("change", (event) => {
+    setMonitoringEnabled(event.currentTarget.checked);
+  });
   byId("eventDevice").addEventListener("change", () => { state.page = 1; loadEvents().catch(showError); });
   byId("eventPeriod").addEventListener("change", () => { state.page = 1; loadEvents().catch(showError); });
   byId("prevPage").addEventListener("click", () => { if (state.page > 1) { state.page -= 1; loadEvents().catch(showError); } });

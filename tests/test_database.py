@@ -42,6 +42,31 @@ class DatabaseTests(unittest.TestCase):
         self.assertTrue(os.path.isdir(nested_directory))
         self.assertTrue(os.path.isfile(database_path))
 
+    def test_device_category_is_exposed_by_database(self):
+        self.devices[0]["category"] = "laptop"
+        database = Database(
+            os.path.join(self.temp_dir.name, "category.db"), self.devices
+        )
+
+        device = database.get_devices()[0]
+
+        self.assertEqual(device["category"], "laptop")
+
+    def test_get_devices_returns_only_configured_devices_in_config_order(self):
+        devices = [
+            {"id": "first", "name": "First", "ip": "192.0.2.1", "category": "pc"},
+            {"id": "second", "name": "Second", "ip": "192.0.2.2", "category": "server"},
+            {"id": "third", "name": "Third", "ip": "192.0.2.3", "category": "generico"},
+        ]
+        database = Database(
+            os.path.join(self.temp_dir.name, "ordered.db"), devices
+        )
+
+        self.assertEqual(
+            [device["id"] for device in database.get_devices()],
+            ["first", "second", "third"],
+        )
+
     def test_uptime_counts_only_observed_up_and_down_intervals(self):
         start = datetime.now(timezone.utc) - timedelta(minutes=1)
         end = start + timedelta(seconds=20)
