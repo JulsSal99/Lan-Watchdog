@@ -1,28 +1,31 @@
 def diagnose(devices):
-    statuses = {device["id"]: device["current_status"] for device in devices}
-    dell = statuses.get("dell-ud22", "UNKNOWN")
-    router = statuses.get("router-bridge", "UNKNOWN")
-    gateway = statuses.get("gateway", "UNKNOWN")
-    internet = statuses.get("internet", "UNKNOWN")
-    known = [status for status in statuses.values() if status != "UNKNOWN"]
+    statuses = {
+        device["id"]: device["current_status"]
+        for device in devices
+    }
+
+    known = [
+        status for status in statuses.values()
+        if status != "UNKNOWN"
+    ]
+
     if not known:
-        return "In attesa delle prime misurazioni: nessuna diagnosi disponibile."
-    if all(status == "DOWN" for status in statuses.values()):
-        return "Tutti gli endpoint risultano DOWN: possibile problema della Raspberry o della connettività generale."
-    if dell == "DOWN" and router == "DOWN":
-        return "Dell UD22 e router bridge risultano DOWN: possibile problema della rete locale."
-    if dell == "DOWN" and all(
-        statuses.get(key) == "UP" for key in ("router-bridge", "gateway", "internet")
-    ):
-        return "Solo Dell UD22 risulta DOWN: possibile problema della docking station, del collegamento Ethernet o del PC. Un ping fallito non prova che sia scollegato."
-    if internet == "DOWN" and all(
-        statuses.get(key) == "UP" for key in ("dell-ud22", "router-bridge", "gateway")
-    ):
-        return "Solo Internet risulta DOWN: possibile problema della connessione Internet o del routing esterno."
-    if gateway == "DOWN" and router == "UP":
-        return "Il gateway risulta DOWN mentre il router bridge risponde: possibile problema del gateway o del suo percorso di rete."
+        return "In attesa delle prime misurazioni: nessun dato disponibile."
+
+    if all(status == "DOWN" for status in known) and len(known) == len(statuses):
+        return "Tutti gli endpoint monitorati risultano non raggiungibili. Possibile problema di connettività generale."
+
     if "DOWN" in known:
-        return "Rilevati endpoint non raggiungibili: verificare rete e dispositivo interessato; la diagnosi è indicativa."
+        down_count = known.count("DOWN")
+        total_count = len(statuses)
+
+        return (
+            f"Rilevati {down_count} endpoint non raggiungibili "
+            f"su {total_count}. Verificare i dispositivi interessati "
+            "e la relativa connettività."
+        )
+
     if "UNKNOWN" in statuses.values():
-        return "Misurazioni in corso: la diagnosi sarà più affidabile quando tutti gli endpoint saranno stati controllati."
-    return "Tutti gli endpoint monitorati risultano UP."
+        return "Misurazioni in corso: alcuni endpoint non dispongono ancora di uno stato aggiornato."
+
+    return "Tutti gli endpoint monitorati risultano raggiungibili."
