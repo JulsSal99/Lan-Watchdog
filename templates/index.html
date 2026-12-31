@@ -8,7 +8,9 @@
   <meta name="app-root" content="{{ app_root }}">
   <meta name="settings-root" content="{{ settings_root }}">
   <meta name="icon-root" content="{{ icon_root }}">
+  <link rel="manifest" href="{{ manifest_url }}">
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
+  <link rel="apple-touch-icon" href="{{ pwa_icon_url }}">
   {% for style_url in style_urls %}
   <link rel="stylesheet" href="{{ style_url }}">
   {% endfor %}

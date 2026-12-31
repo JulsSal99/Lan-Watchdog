@@ -6,12 +6,20 @@ import "./styles/device-details.css";
 import "./styles/auth.css";
 import "./styles/settings.css";
 import AuthGate, { type AuthState } from "./components/AuthGate.tsx";
-import { apiRoot, fetchJson } from "./lib/api.js";
+import { apiRoot, appRoot, fetchJson } from "./lib/api.js";
 import Dashboard from "./pages/Dashboard.tsx";
 import SettingsPage from "./pages/SettingsPage.tsx";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing React root element");
+
+if ("serviceWorker" in navigator && window.isSecureContext) {
+  void navigator.serviceWorker
+    .register(`${appRoot}service-worker.js`, { scope: appRoot })
+    .catch((registrationError: unknown) => {
+      console.error("Service worker registration failed", registrationError);
+    });
+}
 
 function Application() {
   const [auth, setAuth] = useState<AuthState | null>(null);

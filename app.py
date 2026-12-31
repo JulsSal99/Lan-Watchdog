@@ -9,7 +9,16 @@ import signal
 import time
 from datetime import datetime, timedelta, timezone
 
-from flask import Flask, Response, jsonify, render_template, request, session, url_for
+from flask import (
+    Flask,
+    Response,
+    jsonify,
+    render_template,
+    request,
+    send_from_directory,
+    session,
+    url_for,
+)
 from waitress import create_server
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -540,6 +549,52 @@ def settings_page():
     return _render_frontend()
 
 
+@app.get("/manifest.webmanifest")
+def pwa_manifest():
+    app_root = url_for("index")
+    response = jsonify(
+        {
+            "id": app_root,
+            "name": "LAN Watchdog",
+            "short_name": "LAN Watchdog",
+            "description": "Monitoraggio della rete locale",
+            "lang": "it-IT",
+            "start_url": app_root,
+            "scope": app_root,
+            "display": "standalone",
+            "background_color": "#0b1220",
+            "theme_color": "#0b1220",
+            "icons": [
+                {
+                    "src": url_for("static", filename="pwa/icon-192.png"),
+                    "sizes": "192x192",
+                    "type": "image/png",
+                },
+                {
+                    "src": url_for("static", filename="pwa/icon-512.png"),
+                    "sizes": "512x512",
+                    "type": "image/png",
+                    "purpose": "any maskable",
+                },
+            ],
+        }
+    )
+    response.mimetype = "application/manifest+json"
+    response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
+@app.get("/service-worker.js")
+def pwa_service_worker():
+    response = send_from_directory(
+        os.path.join(app.static_folder, "pwa"),
+        "service-worker.js",
+        mimetype="application/javascript",
+    )
+    response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 def _render_frontend():
     manifest_path = os.path.join(app.static_folder, "react", "manifest.json")
     try:
@@ -559,6 +614,8 @@ def _render_frontend():
         app_root=url_for("index"),
         settings_root=url_for("settings_page"),
         icon_root=url_for("static", filename="icons/"),
+        manifest_url=url_for("pwa_manifest"),
+        pwa_icon_url=url_for("static", filename="pwa/icon-192.png"),
         script_url=url_for("static", filename=f"react/{entry['file']}"),
         style_urls=[
             url_for("static", filename=f"react/{style}")

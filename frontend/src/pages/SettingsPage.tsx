@@ -808,6 +808,26 @@ export default function SettingsPage({ auth, onLogout }: SettingsPageProps) {
             {loading ? "Caricamento…" : positionBusy ? "Salvataggio…" : saved ? "Configurazione salvata nel database." : ""}
           </p>
         </section>
+        <section aria-labelledby="infoSettingsTitle">
+          <details className="settings-device-details panel">
+            <summary className="settings-dropdown-title">
+              <strong id="infoSettingsTitle">Info</strong>
+              <span className="settings-dropdown-count">Installazione app</span>
+            </summary>
+            <div className="settings-device-content">
+              <p>
+                LAN Watchdog è installabile come app PWA. Dal menu del browser
+                scegli “Installa app” oppure “Aggiungi alla schermata Home”.
+              </p>
+              <p className="muted">
+                Per installarla è necessario aprire LAN Watchdog tramite HTTPS
+                (HTTP è consentito solo su localhost). L’interfaccia può essere
+                aperta offline, ma i dati richiedono che il Raspberry Pi sia
+                raggiungibile.
+              </p>
+            </div>
+          </details>
+        </section>
         {error && <div className="error-notice" role="alert">{error}</div>}
       </main>
       <footer><span>LAN WATCHDOG</span><span>Le impostazioni sono condivise con tutte le sessioni della dashboard</span></footer>

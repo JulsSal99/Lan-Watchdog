@@ -236,8 +236,53 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b'name="app-root" content="/tests/"', response.data)
         self.assertIn(b'content="/tests/api"', response.data)
+        self.assertIn(b'href="/tests/manifest.webmanifest"', response.data)
+        self.assertIn(b'href="/tests/static/pwa/icon-192.png"', response.data)
         self.assertIn(b'src="/tests/static/react/assets/index-', response.data)
         self.assertIn(b'href="/tests/static/react/assets/index-', response.data)
+
+    def test_pwa_manifest_and_icons_follow_the_mounted_prefix(self):
+        response = self.client.get(
+            "/manifest.webmanifest",
+            headers={"X-Forwarded-Prefix": "/tests"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.mimetype, "application/manifest+json")
+        manifest = response.get_json()
+        response.close()
+        self.assertEqual(manifest["start_url"], "/tests/")
+        self.assertEqual(manifest["scope"], "/tests/")
+        self.assertEqual(manifest["display"], "standalone")
+        self.assertEqual(
+            [icon["sizes"] for icon in manifest["icons"]],
+            ["192x192", "512x512"],
+        )
+        for icon in manifest["icons"]:
+            with self.subTest(icon=icon["sizes"]):
+                icon_response = self.client.get(
+                    icon["src"],
+                    headers={"X-Forwarded-Prefix": "/tests"},
+                )
+                self.assertEqual(icon_response.status_code, 200)
+                self.assertEqual(icon_response.mimetype, "image/png")
+                self.assertEqual(icon_response.data[:8], b"\x89PNG\r\n\x1a\n")
+                size = int(icon["sizes"].split("x")[0])
+                self.assertEqual(int.from_bytes(icon_response.data[16:20], "big"), size)
+                self.assertEqual(int.from_bytes(icon_response.data[20:24], "big"), size)
+                icon_response.close()
+
+    def test_service_worker_is_served_at_the_application_root(self):
+        response = self.client.get(
+            "/service-worker.js",
+            headers={"X-Forwarded-Prefix": "/tests"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.mimetype, "application/javascript")
+        self.assertEqual(response.headers["Cache-Control"], "no-cache")
+        self.assertIn(b"lan-watchdog-pwa-", response.data)
+        response.close()
 
     def test_prefixed_static_asset_is_served_when_proxy_preserves_uri(self):
         manifest_path = os.path.join(

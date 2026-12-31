@@ -22,6 +22,8 @@ Per il traceroute UDP, in assenza di `traceroute` il server prova a usare `trace
 
 La qualità del collegamento viene misurata in tempo reale con ping ICMP da 1 KiB a intervalli di circa un secondo, mostrando perdita pacchetti, latenza, jitter medio e grafico degli ultimi 60 campioni. Il monitoraggio parte automaticamente all'apertura della modale; i pulsanti Avvia e Sospendi lo controllano, e chiudere la modale interrompe i test. Ping e traceroute partono dal Raspberry Pi e non richiedono l'installazione o l'avvio di servizi sui dispositivi monitorati. I dettagli includono il MAC, l'interfaccia e lo stato ARP quando il Raspberry Pi li trova nella propria cache di rete; il MAC non è visibile per gli host su altre subnet. Non viene eseguito un test di throughput: una misura attendibile richiederebbe un servizio di test in esecuzione sul dispositivo remoto.
 
+LAN Watchdog è installabile come PWA dai browser compatibili. Aprire il menu del browser e scegliere **Installa app** oppure **Aggiungi alla schermata Home**. L'installazione e il service worker richiedono HTTPS (fa eccezione `localhost`); l'interfaccia viene memorizzata per l'apertura offline, ma dati e monitoraggio richiedono il Raspberry Pi raggiungibile.
+
 ## 2. Accesso alla dashboard
 
 Da un dispositivo collegato alla stessa rete locale, aprire il browser e visitare:
