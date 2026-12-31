@@ -125,6 +125,7 @@ export default function DeviceDetailsModal({
             ×
           </button>
         </div>
+        <DeviceLinkTestPanel deviceId={device.id} />
 
         <div className="traceroute-tabs" role="group" aria-label="Protocollo traceroute">
           {protocols.map((option) => (
@@ -221,7 +222,6 @@ export default function DeviceDetailsModal({
             </section>
           </>
         )}
-        <DeviceLinkTestPanel deviceId={device.id} />
       </div>
     </div>
   );
