@@ -3,9 +3,13 @@ import type { Device } from "../../models/dashboard";
 
 interface DeviceSectionProps {
   devices: Device[];
+  onShowDetails: (device: Device) => void;
 }
 
-export default function DeviceSection({ devices }: DeviceSectionProps) {
+export default function DeviceSection({
+  devices,
+  onShowDetails
+}: DeviceSectionProps) {
   return (
     <section aria-labelledby="devicesTitle">
       <div className="section-heading">
@@ -14,7 +18,12 @@ export default function DeviceSection({ devices }: DeviceSectionProps) {
       </div>
       <div className="device-grid">
         {devices.map((device, index) => (
-          <DeviceCard key={device.id} device={device} index={index} />
+          <DeviceCard
+            key={device.id}
+            device={device}
+            index={index}
+            onShowDetails={onShowDetails}
+          />
         ))}
         {!devices.length && [0, 1, 2, 3].map((placeholder) => (
           <article className="device-card placeholder" key={placeholder}>

@@ -52,6 +52,7 @@ class DatabaseCore:
                     name TEXT NOT NULL,
                     ip TEXT NOT NULL,
                     category TEXT NOT NULL DEFAULT 'generico',
+                    sort_order INTEGER NOT NULL DEFAULT 0,
                     enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
                     ping_enabled INTEGER NOT NULL DEFAULT 1
                         CHECK (ping_enabled IN (0, 1)),
@@ -125,6 +126,14 @@ class DatabaseCore:
                         for device in self.devices
                     ],
                 )
+            if "sort_order" not in device_columns:
+                connection.execute(
+                    "ALTER TABLE devices ADD COLUMN sort_order "
+                    "INTEGER NOT NULL DEFAULT 0"
+                )
+                connection.execute(
+                    "UPDATE devices SET sort_order = rowid - 1"
+                )
             if "enabled" not in device_columns:
                 connection.execute(
                     "ALTER TABLE devices ADD COLUMN enabled INTEGER NOT NULL "
@@ -164,8 +173,8 @@ class DatabaseCore:
                 connection.executemany(
                     """
                     INSERT INTO devices
-                        (id, name, ip, category, ping_interval_seconds)
-                    VALUES (?, ?, ?, ?, ?)
+                        (id, name, ip, category, ping_interval_seconds, sort_order)
+                    VALUES (?, ?, ?, ?, ?, ?)
                     """,
                     [
                         (
@@ -174,8 +183,9 @@ class DatabaseCore:
                             d["ip"],
                             d.get("category", "generico"),
                             Config.MONITOR_INTERVAL_SECONDS,
+                            sort_order,
                         )
-                        for d in self.devices
+                        for sort_order, d in enumerate(self.devices)
                     ],
                 )
 
@@ -207,7 +217,7 @@ class DatabaseCore:
                 "CASE WHEN ping_enabled = 1 THEN current_status ELSE 'UNKNOWN' END "
                 "AS current_status, latency_ms, packet_loss, last_check, last_success, "
                 "consecutive_failures "
-                "FROM devices WHERE enabled = 1 ORDER BY rowid"
+                "FROM devices WHERE enabled = 1 ORDER BY sort_order, rowid"
             ).fetchall()
             result = [dict(row) for row in rows]
             for item in result:
@@ -218,10 +228,10 @@ class DatabaseCore:
     def get_device_configs(self, include_inactive=False):
         with self.connect() as connection:
             rows = connection.execute(
-                "SELECT id, name, ip, category, enabled, ping_enabled, "
+                "SELECT id, name, ip, category, sort_order, enabled, ping_enabled, "
                 "ping_interval_seconds, notifications_enabled FROM devices "
                 + ("" if include_inactive else "WHERE enabled = 1 ")
-                + "ORDER BY rowid"
+                + "ORDER BY sort_order, rowid"
             ).fetchall()
             result = [dict(row) for row in rows]
             for item in result:
@@ -248,8 +258,9 @@ class DatabaseCore:
                 """
                 INSERT INTO devices
                     (id, name, ip, category, enabled, ping_enabled,
-                    ping_interval_seconds, notifications_enabled)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ping_interval_seconds, notifications_enabled, sort_order)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?,
+                COALESCE((SELECT MAX(sort_order) + 1 FROM devices), 0))
                 ON CONFLICT(id) DO UPDATE SET name = excluded.name, ip = excluded.ip,
                     category = excluded.category, enabled = excluded.enabled,
                     ping_enabled = excluded.ping_enabled,
@@ -272,19 +283,26 @@ class DatabaseCore:
         if notification_position not in ("left", "right"):
             raise ValueError("Notification position must be 'left' or 'right'")
         with self.connect() as connection:
+            existing_ids = [
+                row["id"]
+                for row in connection.execute(
+                    "SELECT id FROM devices ORDER BY sort_order, rowid"
+                )
+            ]
             connection.execute("UPDATE devices SET enabled = 0")
-            for device in devices:
+            for sort_order, device in enumerate(devices):
                 connection.execute(
                     """
                     INSERT INTO devices
                         (id, name, ip, category, enabled, ping_enabled,
-                        ping_interval_seconds, notifications_enabled)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        ping_interval_seconds, notifications_enabled, sort_order)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(id) DO UPDATE SET name = excluded.name,
                         ip = excluded.ip, category = excluded.category,
                         enabled = excluded.enabled, ping_enabled = excluded.ping_enabled,
                         ping_interval_seconds = excluded.ping_interval_seconds,
-                        notifications_enabled = excluded.notifications_enabled
+                        notifications_enabled = excluded.notifications_enabled,
+                        sort_order = excluded.sort_order
                     """,
                     (
                         device["id"],
@@ -295,8 +313,23 @@ class DatabaseCore:
                         int(device["ping_enabled"]),
                         device["ping_interval_seconds"],
                         int(device["notifications_enabled"]),
+                        sort_order,
                     ),
                 )
+            ordered_ids = [device["id"] for device in devices]
+            ordered_id_set = set(ordered_ids)
+            ordered_ids.extend(
+                device_id
+                for device_id in existing_ids
+                if device_id not in ordered_id_set
+            )
+            connection.executemany(
+                "UPDATE devices SET sort_order = ? WHERE id = ?",
+                [
+                    (sort_order, device_id)
+                    for sort_order, device_id in enumerate(ordered_ids)
+                ],
+            )
             connection.execute(
                 """
                 INSERT INTO app_settings (key, value)
@@ -304,6 +337,27 @@ class DatabaseCore:
                 ON CONFLICT(key) DO UPDATE SET value = excluded.value
                 """,
                 (notification_position,),
+            )
+
+    def reorder_devices(self, device_ids):
+        if not isinstance(device_ids, list) or any(
+            not isinstance(device_id, str) for device_id in device_ids
+        ):
+            raise ValueError("Device order must be a list of device IDs")
+        if len(device_ids) != len(set(device_ids)):
+            raise ValueError("Device order contains duplicate IDs")
+        with self.connect() as connection:
+            existing_ids = {
+                row["id"] for row in connection.execute("SELECT id FROM devices")
+            }
+            if len(device_ids) != len(existing_ids) or set(device_ids) != existing_ids:
+                raise ValueError("Device order must include every configured device")
+            connection.executemany(
+                "UPDATE devices SET sort_order = ? WHERE id = ?",
+                [
+                    (sort_order, device_id)
+                    for sort_order, device_id in enumerate(device_ids)
+                ],
             )
 
     def disable_device(self, device_id):

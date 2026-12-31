@@ -7,7 +7,7 @@ import os
 import re
 import signal
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from flask import Flask, Response, jsonify, render_template, request, session, url_for
 from waitress import create_server
@@ -18,7 +18,9 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from config import Config
 from lan_watchdog.database import Database
 from lan_watchdog.diagnostics import diagnose
+from lan_watchdog.link_test import run_link_test
 from lan_watchdog.monitor import NetworkMonitor
+from lan_watchdog.traceroute import TracerouteUnavailable, run_traceroute
 
 logging.basicConfig(
     level=getattr(logging, Config.LOGGING_LEVEL, logging.INFO),
@@ -355,6 +357,26 @@ def api_devices():
         return _json_error("Impossibile salvare il dispositivo.", 500)
 
 
+@app.put("/api/devices/order")
+def api_reorder_devices():
+    data = request.get_json(silent=True)
+    device_ids = data.get("device_ids") if isinstance(data, dict) else None
+    if not isinstance(device_ids, list) or any(
+        not isinstance(device_id, str) for device_id in device_ids
+    ):
+        return _json_error("L'ordine deve contenere una lista di ID dispositivo.", 400)
+    try:
+        database.reorder_devices(device_ids)
+        return jsonify(
+            {"devices": database.get_device_configs(include_inactive=True)}
+        )
+    except ValueError as exc:
+        return _json_error(str(exc), 400)
+    except Exception:
+        LOGGER.exception("Unable to reorder configured devices")
+        return _json_error("Impossibile salvare l'ordine dei dispositivi.", 500)
+
+
 @app.route("/api/devices/<device_id>", methods=["PUT", "DELETE"])
 def api_device(device_id):
     devices = database.get_device_configs(include_inactive=True)
@@ -566,6 +588,83 @@ def api_status():
             "devices": devices,
         }
     )
+
+
+@app.post("/api/devices/<device_id>/details")
+def api_device_details(device_id):
+    data = request.get_json(silent=True)
+    protocol = data.get("protocol") if isinstance(data, dict) else None
+    if not isinstance(protocol, str) or protocol not in ("udp", "icmp", "tcp"):
+        return _json_error(
+            "Il protocollo deve essere 'udp', 'icmp' oppure 'tcp'.", 400
+        )
+
+    try:
+        device = next(
+            (
+                item
+                for item in database.get_device_configs()
+                if item["id"] == device_id
+            ),
+            None,
+        )
+        if device is None:
+            return _json_error("Dispositivo non trovato o non attivo.", 404)
+
+        now = datetime.now(timezone.utc)
+        uptime = database.get_uptime(
+            device_id, now - timedelta(hours=24), now
+        )
+        current = next(
+            (
+                item
+                for item in monitor.snapshot()
+                if item["id"] == device_id
+            ),
+            {},
+        )
+        traceroute = run_traceroute(device["ip"], protocol)
+        return jsonify(
+            {
+                "device": {
+                    "id": device["id"],
+                    "name": device["name"],
+                    "ip": device["ip"],
+                    "current_status": current.get("current_status", "UNKNOWN"),
+                    "latency_ms": current.get("latency_ms"),
+                    "packet_loss": current.get("packet_loss"),
+                    "last_check": current.get("last_check"),
+                    "last_success": current.get("last_success"),
+                    "consecutive_failures": current.get("consecutive_failures", 0),
+                    "daily_uptime_percent": _uptime_percent(uptime),
+                },
+                "traceroute": traceroute,
+            }
+        )
+    except TracerouteUnavailable as exc:
+        return _json_error(str(exc), 503)
+    except Exception:
+        LOGGER.exception("Unable to load device diagnostic details")
+        return _json_error("Impossibile recuperare i dettagli del dispositivo.", 500)
+
+
+@app.post("/api/devices/<device_id>/link-test")
+def api_device_link_test(device_id):
+    try:
+        device = next(
+            (
+                item
+                for item in database.get_device_configs()
+                if item["id"] == device_id
+            ),
+            None,
+        )
+        if device is None:
+            return _json_error("Dispositivo non trovato o non attivo.", 404)
+        return jsonify(run_link_test(device["ip"]))
+    except Exception:
+        LOGGER.exception("Unable to run device link test")
+        return _json_error("Impossibile eseguire il test del collegamento.", 500)
 
 
 @app.route("/api/settings", methods=["GET", "PUT"])

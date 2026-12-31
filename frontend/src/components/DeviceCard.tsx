@@ -7,9 +7,14 @@ import type { Device } from "../models/dashboard";
 interface DeviceCardProps {
   device: Device;
   index: number;
+  onShowDetails: (device: Device) => void;
 }
 
-export default function DeviceCard({ device, index }: DeviceCardProps) {
+export default function DeviceCard({
+  device,
+  index,
+  onShowDetails
+}: DeviceCardProps) {
   const color = palette[index % palette.length] ?? "#4c9aff";
   const css = statusClass(device.current_status);
   const label = !device.ping_enabled
@@ -60,6 +65,13 @@ export default function DeviceCard({ device, index }: DeviceCardProps) {
         <div><dt>Ultimo controllo</dt><dd title={device.last_check || ""}>{localTime(device.last_check)}</dd></div>
         <div><dt>Ultima risposta valida</dt><dd title={device.last_success || ""}>{localTime(device.last_success)}</dd></div>
       </dl>
+      <button
+        className="button button-secondary device-details-button"
+        type="button"
+        onClick={() => onShowDetails(device)}
+      >
+        Dettagli rete
+      </button>
     </article>
   );
 }

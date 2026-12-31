@@ -20,6 +20,33 @@ export interface Device {
   notifications_enabled: boolean;
 }
 
+export interface LinkTestSample {
+  sequence: number;
+  latency_ms: number | null;
+}
+
+export type PacketLossTestResult =
+  | {
+      available: true;
+      sample_count: number;
+      received_count: number;
+      packet_loss_percent: number;
+      average_latency_ms: number | null;
+      minimum_latency_ms: number | null;
+      maximum_latency_ms: number | null;
+      samples: LinkTestSample[];
+      timed_out: boolean;
+    }
+  | {
+      available: false;
+      error: string;
+      timed_out: boolean;
+    };
+
+export interface LinkTestResponse {
+  packet_loss: PacketLossTestResult;
+}
+
 export interface StatusResponse {
   monitoring: boolean;
   monitoring_enabled: boolean;

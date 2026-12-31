@@ -12,6 +12,16 @@ LAN Watchdog controlla periodicamente la raggiungibilità dei dispositivi config
 - Connessione alla rete locale
 - PC Windows con browser web (per consultare la dashboard)
 
+Per eseguire il traceroute dalla modale dei dettagli installare anche il comando di sistema:
+
+```bash
+sudo apt install traceroute
+```
+
+Per il traceroute UDP, in assenza di `traceroute` il server prova a usare `tracepath`. Le modalità ICMP (`-I`) e TCP (`-T`) richiedono invece `traceroute`; se il comando necessario non è disponibile, la modale mostra un errore esplicito.
+
+La qualità del collegamento viene misurata con 8 ping ICMP da 1 KiB, mostrando perdita pacchetti, latenza e grafico dei campioni. I test ping e traceroute partono dal Raspberry Pi solo su richiesta e non richiedono l'installazione o l'avvio di servizi sui dispositivi monitorati. Non viene eseguito un test di throughput: una misura attendibile richiederebbe un servizio di test in esecuzione sul dispositivo remoto. I test partono all'apertura della modale e non vengono aggiornati in background.
+
 ## 2. Accesso alla dashboard
 
 Da un dispositivo collegato alla stessa rete locale, aprire il browser e visitare:
@@ -164,7 +174,8 @@ La pagina separata `/settings` permette di configurare i dispositivi monitorati,
 gestire gli utenti, sospendere o riprendere i ping e scegliere la posizione degli
 avvisi di dispositivo offline. Per ogni dispositivo si possono scegliere icona,
 attivazione, ping, intervallo e notifiche. Dispositivi, utenti e preferenze
-vengono salvati nel database SQLite.
+vengono salvati nel database SQLite. Le frecce accanto ai dispositivi ne cambiano
+l'ordine, persistito nella colonna `sort_order` e applicato anche alla dashboard.
 
 Di conseguenza, quando viene salvato un file in VS Code, questo viene trasferito automaticamente sul Raspberry Pi.
 

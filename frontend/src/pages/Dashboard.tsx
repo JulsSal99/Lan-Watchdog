@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AppHeader from "../components/AppHeader.tsx";
 import OfflineNotifications from "../components/OfflineNotifications.tsx";
+import DeviceDetailsModal from "../components/dashboard/DeviceDetailsModal.tsx";
 import DeviceSection from "../components/dashboard/DeviceSection.tsx";
 import EventsSection from "../components/dashboard/EventsSection.tsx";
 import HistorySection from "../components/dashboard/HistorySection.tsx";
@@ -45,9 +46,12 @@ export default function Dashboard({ auth, onLogout }: DashboardProps) {
   const [notificationPosition, setNotificationPosition] =
     useState<NotificationPosition>("right");
   const [notifications, setNotifications] = useState<OfflineNotification[]>([]);
+  const [detailsDevice, setDetailsDevice] =
+    useState<StatusResponse["devices"][number] | null>(null);
   const [error, setError] = useState("");
   const previousStatuses = useRef<Record<string, DeviceState> | null>(null);
   const notificationSequence = useRef<number>(0);
+  const closeDetails = useCallback(() => setDetailsDevice(null), []);
 
   useEffect(() => {
     if (!error) return undefined;
@@ -264,7 +268,7 @@ export default function Dashboard({ auth, onLogout }: DashboardProps) {
           <div><strong>Diagnosi indicativa</strong><p>{status?.diagnosis || "In attesa delle prime misurazioni: nessuna diagnosi disponibile."}</p></div>
         </section>
 
-        <DeviceSection devices={devices} />
+        <DeviceSection devices={devices} onShowDetails={setDetailsDevice} />
         <SummarySection summary={summary} />
         <HistorySection
           chartSeries={chartSeries}
@@ -283,6 +287,12 @@ export default function Dashboard({ auth, onLogout }: DashboardProps) {
         />
         {error && <div className="error-notice" role="status">{error}</div>}
       </main>
+      {detailsDevice && (
+        <DeviceDetailsModal
+          device={detailsDevice}
+          onClose={closeDetails}
+        />
+      )}
       <footer><span>LAN WATCHDOG</span><span>Diagnostica indicativa · Nessuna causa viene dedotta con certezza da un ping fallito</span></footer>
     </div>
   );

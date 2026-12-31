@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -80,6 +81,100 @@ class DatabaseTests(unittest.TestCase):
             ["first", "second", "third"],
         )
 
+    def test_device_order_persists_and_controls_dashboard_and_settings_queries(self):
+        devices = [
+            {"id": "first", "name": "First", "ip": "192.0.2.1"},
+            {"id": "second", "name": "Second", "ip": "192.0.2.2"},
+            {"id": "third", "name": "Third", "ip": "192.0.2.3"},
+        ]
+        path = os.path.join(self.temp_dir.name, "ordered.db")
+        database = Database(path, devices)
+
+        database.reorder_devices(["third", "first", "second"])
+
+        expected = ["third", "first", "second"]
+        self.assertEqual(
+            [device["id"] for device in database.get_devices()], expected
+        )
+        self.assertEqual(
+            [device["id"] for device in database.get_device_configs()],
+            expected,
+        )
+        self.assertEqual(
+            [device["sort_order"] for device in database.get_device_configs()],
+            [0, 1, 2],
+        )
+        restarted = Database(path, devices)
+        self.assertEqual(
+            [device["id"] for device in restarted.get_devices()], expected
+        )
+
+    def test_device_order_rejects_missing_or_duplicate_ids(self):
+        initial = [device["id"] for device in self.database.get_device_configs()]
+
+        with self.assertRaises(ValueError):
+            self.database.reorder_devices(initial[:-1])
+        with self.assertRaises(ValueError):
+            self.database.reorder_devices([initial[0], initial[0]])
+
+        self.assertEqual(
+            [device["id"] for device in self.database.get_device_configs()],
+            initial,
+        )
+
+    def test_new_devices_append_after_existing_database_order(self):
+        self.database.reorder_devices(["target"])
+        self.database.save_device("new-host", "New host", "192.0.2.2", "pc")
+
+        devices = self.database.get_device_configs()
+
+        self.assertEqual([device["id"] for device in devices], ["target", "new-host"])
+        self.assertEqual([device["sort_order"] for device in devices], [0, 1])
+
+    def test_old_database_migration_preserves_existing_row_order(self):
+        path = os.path.join(self.temp_dir.name, "legacy.db")
+        with sqlite3.connect(path) as connection:
+            connection.execute(
+                """
+                CREATE TABLE devices (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    ip TEXT NOT NULL,
+                    category TEXT NOT NULL DEFAULT 'generico',
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    ping_enabled INTEGER NOT NULL DEFAULT 1,
+                    ping_interval_seconds INTEGER NOT NULL DEFAULT 5,
+                    notifications_enabled INTEGER NOT NULL DEFAULT 1,
+                    current_status TEXT NOT NULL DEFAULT 'UNKNOWN',
+                    latency_ms REAL,
+                    packet_loss REAL NOT NULL DEFAULT 0,
+                    last_check TEXT,
+                    last_success TEXT,
+                    consecutive_failures INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT
+                )
+                """
+            )
+            connection.executemany(
+                "INSERT INTO devices (id, name, ip) VALUES (?, ?, ?)",
+                [
+                    ("first", "First", "192.0.2.1"),
+                    ("second", "Second", "192.0.2.2"),
+                ],
+            )
+        connection.close()
+
+        migrated = Database(path, [])
+
+        self.assertEqual(
+            [device["id"] for device in migrated.get_device_configs()],
+            ["first", "second"],
+        )
+        self.assertEqual(
+            [device["sort_order"] for device in migrated.get_device_configs()],
+            [0, 1],
+        )
+
     def test_device_settings_survive_reinitialization_without_overwriting_history(self):
         self.database.save_device("target", "Office PC", "192.0.2.9", "pc")
 
@@ -96,6 +191,7 @@ class DatabaseTests(unittest.TestCase):
                     "name": "Office PC",
                     "ip": "192.0.2.9",
                     "category": "pc",
+                    "sort_order": 0,
                     "active": True,
                     "ping_enabled": True,
                     "ping_interval_seconds": 5,

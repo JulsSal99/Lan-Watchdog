@@ -16,6 +16,7 @@ interface ConfiguredDevice {
   name: string;
   ip: string;
   category: string;
+  sort_order: number;
   active: boolean;
   ping_enabled: boolean;
   ping_interval_seconds: number;
@@ -66,6 +67,7 @@ export default function SettingsPage({ auth, onLogout }: SettingsPageProps) {
   const [devicePingInterval, setDevicePingInterval] = useState("5");
   const [deviceNotificationsEnabled, setDeviceNotificationsEnabled] = useState(true);
   const [deviceBusy, setDeviceBusy] = useState(false);
+  const [deviceOrderBusy, setDeviceOrderBusy] = useState(false);
   const [configBusy, setConfigBusy] = useState(false);
   const [users, setUsers] = useState<UserRecord[]>([]);
   const [newUsername, setNewUsername] = useState("");
@@ -263,6 +265,42 @@ export default function SettingsPage({ auth, onLogout }: SettingsPageProps) {
           ? requestError.message
           : "Impossibile rimuovere il dispositivo."
       );
+    }
+  }
+
+  async function moveDevice(deviceId: string, direction: -1 | 1): Promise<void> {
+    if (deviceOrderBusy) return;
+    const currentIndex = devices.findIndex((device) => device.id === deviceId);
+    const nextIndex = currentIndex + direction;
+    if (currentIndex < 0 || nextIndex < 0 || nextIndex >= devices.length) return;
+
+    const previousDevices = devices;
+    const reordered = [...devices];
+    [reordered[currentIndex], reordered[nextIndex]] = [
+      reordered[nextIndex],
+      reordered[currentIndex]
+    ];
+    setDevices(reordered);
+    setDeviceOrderBusy(true);
+    setSaved(false);
+    try {
+      const result = (await fetchJson(`${apiRoot}/devices/order`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ device_ids: reordered.map((device) => device.id) })
+      })) as { devices: ConfiguredDevice[] };
+      setDevices(result.devices);
+      setError("");
+      setSaved(true);
+    } catch (requestError) {
+      setDevices(previousDevices);
+      setError(
+        requestError instanceof Error && requestError.message
+          ? requestError.message
+          : "Impossibile salvare l'ordine dei dispositivi."
+      );
+    } finally {
+      setDeviceOrderBusy(false);
     }
   }
 
@@ -527,11 +565,39 @@ export default function SettingsPage({ auth, onLogout }: SettingsPageProps) {
             </form>
               )}
             <div className="device-config-list">
-              {devices.map((device) => (
+              {devices.map((device, index) => (
                 <div className="device-config-row" key={device.id}>
                   <div>
                     <strong>{device.name}</strong>
                     <span>{device.ip} · {device.active ? "Attivo" : "Disattivato"} · {device.ping_enabled ? `ping ogni ${device.ping_interval_seconds}s` : "ping disattivato"} · notifiche {device.notifications_enabled ? "attive" : "disattivate"}</span>
+                  </div>
+                  <div className="device-order-controls" aria-label={`Ordine ${index + 1}`}>
+                    <span className="device-order-position">{index + 1}</span>
+                    <button
+                      aria-label={`Sposta ${device.name} su`}
+                      className="button button-quiet"
+                      disabled={loading || deviceBusy || deviceOrderBusy || index === 0}
+                      onClick={() => void moveDevice(device.id, -1)}
+                      title="Sposta su"
+                      type="button"
+                    >
+                      ↑
+                    </button>
+                    <button
+                      aria-label={`Sposta ${device.name} giù`}
+                      className="button button-quiet"
+                      disabled={
+                        loading ||
+                        deviceBusy ||
+                        deviceOrderBusy ||
+                        index === devices.length - 1
+                      }
+                      onClick={() => void moveDevice(device.id, 1)}
+                      title="Sposta giù"
+                      type="button"
+                    >
+                      ↓
+                    </button>
                   </div>
                   <div className="device-form-actions">
                     <button className="button button-secondary" onClick={() => startEditingDevice(device)} type="button">Modifica</button>
@@ -549,7 +615,15 @@ export default function SettingsPage({ auth, onLogout }: SettingsPageProps) {
               {!devices.length && <p className="muted">Nessun dispositivo configurato.</p>}
             </div>
             <p className="settings-save-state" aria-live="polite">
-              {loading ? "Caricamento dispositivi…" : deviceBusy ? "Salvataggio…" : ""}
+              {loading
+                ? "Caricamento dispositivi…"
+                : deviceBusy
+                  ? "Salvataggio…"
+                  : deviceOrderBusy
+                    ? "Salvataggio ordine…"
+                    : saved
+                      ? "Modifiche salvate."
+                      : ""}
             </p>
             </div>
           </details>

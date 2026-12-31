@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from config import Config
 from werkzeug.security import generate_password_hash
@@ -11,6 +12,7 @@ Config.DATABASE_PATH = os.path.join(_APP_IMPORT_TEMP.name, "app-import.db")
 import app as application
 from lan_watchdog.database import Database
 from lan_watchdog.monitor import NetworkMonitor
+from lan_watchdog.traceroute import TracerouteUnavailable
 
 
 class ApiTests(unittest.TestCase):
@@ -53,6 +55,106 @@ class ApiTests(unittest.TestCase):
 
         status = self.client.get("/api/status").get_json()
         self.assertEqual(status["notification_position"], "right")
+
+    def test_device_details_runs_traceroute_for_configured_device(self):
+        device = self.database.get_device_configs()[0]
+        trace = {
+            "command": "traceroute",
+            "protocol": "udp",
+            "output": "1  192.168.1.1  1.2 ms",
+            "duration_seconds": 0.1,
+            "timed_out": False,
+            "exit_code": 0,
+        }
+        with patch("app.run_traceroute", return_value=trace) as run_trace:
+            response = self.client.post(
+                f"/api/devices/{device['id']}/details", json={"protocol": "udp"}
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["device"]["ip"], device["ip"])
+        self.assertEqual(response.get_json()["traceroute"], trace)
+        run_trace.assert_called_once_with(device["ip"], "udp")
+
+    def test_device_details_rejects_unknown_device_without_running_traceroute(self):
+        with patch("app.run_traceroute") as run_trace:
+            response = self.client.post(
+                "/api/devices/not-configured/details", json={"protocol": "udp"}
+            )
+
+        self.assertEqual(response.status_code, 404)
+        run_trace.assert_not_called()
+
+    def test_device_details_reports_unavailable_traceroute_command(self):
+        device = self.database.get_device_configs()[0]
+        with patch(
+            "app.run_traceroute",
+            side_effect=TracerouteUnavailable("Traceroute non disponibile."),
+        ):
+            response = self.client.post(
+                f"/api/devices/{device['id']}/details", json={"protocol": "udp"}
+            )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(
+            response.get_json()["error"], "Traceroute non disponibile."
+        )
+
+    def test_device_details_requires_a_supported_protocol(self):
+        device = self.database.get_device_configs()[0]
+        with patch("app.run_traceroute") as run_trace:
+            response = self.client.post(
+                f"/api/devices/{device['id']}/details",
+                json={"protocol": "-T; unexpected"},
+            )
+
+        self.assertEqual(response.status_code, 400)
+        run_trace.assert_not_called()
+
+    def test_device_details_forwards_icmp_and_tcp_modes(self):
+        device = self.database.get_device_configs()[0]
+        trace = {
+            "command": "traceroute",
+            "protocol": "icmp",
+            "output": "",
+            "duration_seconds": 0.1,
+            "timed_out": False,
+            "exit_code": 0,
+        }
+        for protocol in ("icmp", "tcp"):
+            with self.subTest(protocol=protocol):
+                trace["protocol"] = protocol
+                with patch(
+                    "app.run_traceroute", return_value=trace
+                ) as run_trace:
+                    response = self.client.post(
+                        f"/api/devices/{device['id']}/details",
+                        json={"protocol": protocol},
+                    )
+
+                self.assertEqual(response.status_code, 200)
+                run_trace.assert_called_once_with(device["ip"], protocol)
+
+    def test_device_link_test_uses_only_configured_device_ip(self):
+        device = self.database.get_device_configs()[0]
+        result = {
+            "packet_loss": {"available": True},
+        }
+        with patch("app.run_link_test", return_value=result) as link_test:
+            response = self.client.post(
+                f"/api/devices/{device['id']}/link-test"
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json(), result)
+        link_test.assert_called_once_with(device["ip"])
+
+    def test_device_link_test_rejects_unknown_device(self):
+        with patch("app.run_link_test") as link_test:
+            response = self.client.post("/api/devices/not-configured/link-test")
+
+        self.assertEqual(response.status_code, 404)
+        link_test.assert_not_called()
 
     def test_homepage_references_a_served_favicon(self):
         response = self.client.get("/")
@@ -259,6 +361,59 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.client.delete(f"/api/devices/{device_id}").status_code, 200)
         self.assertNotIn(device_id, {d["id"] for d in self.database.get_device_configs()})
 
+    def test_device_order_api_updates_settings_and_dashboard_order(self):
+        self.database.save_device("order-a", "Order A", "192.0.2.210", "pc")
+        self.database.save_device("order-b", "Order B", "192.0.2.211", "pc")
+        original_ids = [
+            item["id"]
+            for item in self.database.get_device_configs(include_inactive=True)
+        ]
+        ordered_ids = original_ids[1:] + original_ids[:1]
+
+        response = self.client.put(
+            "/api/devices/order", json={"device_ids": ordered_ids}
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [item["id"] for item in response.get_json()["devices"]],
+            ordered_ids,
+        )
+        self.assertEqual(
+            [item["id"] for item in self.client.get("/api/devices").get_json()["devices"]],
+            ordered_ids,
+        )
+        self.assertEqual(
+            [
+                item["id"]
+                for item in self.client.get("/api/status").get_json()["devices"]
+            ],
+            ordered_ids,
+        )
+
+    def test_device_order_api_rejects_incomplete_or_duplicate_orders(self):
+        ids = [
+            item["id"]
+            for item in self.database.get_device_configs(include_inactive=True)
+        ]
+        original = list(ids)
+        for invalid_order in (ids[:-1], [ids[0], ids[0]]):
+            with self.subTest(invalid_order=invalid_order):
+                response = self.client.put(
+                    "/api/devices/order",
+                    json={"device_ids": invalid_order},
+                )
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(
+                    [
+                        item["id"]
+                        for item in self.database.get_device_configs(
+                            include_inactive=True
+                        )
+                    ],
+                    original,
+                )
+
     def test_device_ping_schedule_and_notifications_are_configurable(self):
         device_id = Config.DEVICES[0]["id"]
         response = self.client.put(
@@ -348,6 +503,10 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(
             {item["id"] for item in imported_devices},
             {item["id"] for item in payload["devices"]} | {"temporary-host"},
+        )
+        self.assertEqual(
+            [item["id"] for item in imported_devices],
+            [item["id"] for item in payload["devices"]] + ["temporary-host"],
         )
         self.assertFalse(
             next(item for item in imported_devices if item["id"] == "temporary-host")[
