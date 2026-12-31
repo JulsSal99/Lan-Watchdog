@@ -12,9 +12,11 @@ interface DeviceCardProps {
 export default function DeviceCard({ device, index }: DeviceCardProps) {
   const color = palette[index % palette.length] ?? "#4c9aff";
   const css = statusClass(device.current_status);
-  const label = device.current_status === "UNKNOWN"
-    ? "IN ATTESA"
-    : device.current_status;
+  const label = !device.ping_enabled
+    ? "PING SOSPESO"
+    : device.current_status === "UNKNOWN"
+      ? "IN ATTESA"
+      : device.current_status;
   const latency =
     device.current_status === "UP" && device.latency_ms !== null
       ? Number(device.latency_ms).toFixed(1)

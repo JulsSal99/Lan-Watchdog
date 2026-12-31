@@ -1,15 +1,20 @@
 import { appRoot, settingsRoot } from "../lib/api.js";
 import { localTime } from "../lib/format.js";
 import type { StatusResponse } from "../models/dashboard";
+import type { AuthState } from "./AuthGate.tsx";
 
 interface AppHeaderProps {
   settings?: boolean;
   status?: StatusResponse | null;
+  auth: AuthState;
+  onLogout: () => void;
 }
 
 export default function AppHeader({
   settings = false,
-  status = null
+  status = null,
+  auth,
+  onLogout
 }: AppHeaderProps) {
   return (
     <header className="topbar">
@@ -20,6 +25,8 @@ export default function AppHeader({
       {settings ? (
         <nav className="header-meta">
           <a className="button button-secondary settings-back" href={appRoot}>← Dashboard</a>
+          <span className="signed-in-user">{auth.user}</span>
+          <button className="button button-secondary" onClick={onLogout} type="button">Esci</button>
         </nav>
       ) : (
         <nav className="header-meta">
@@ -29,6 +36,8 @@ export default function AppHeader({
           </div>
           <time>{localTime(status?.server_time)}</time>
           <a className="button button-secondary settings-link" href={settingsRoot}>Impostazioni</a>
+          <span className="signed-in-user">{auth.user}</span>
+          <button className="button button-secondary" onClick={onLogout} type="button">Esci</button>
         </nav>
       )}
     </header>

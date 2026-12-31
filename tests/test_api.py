@@ -3,6 +3,7 @@ import tempfile
 import unittest
 
 from config import Config
+from werkzeug.security import generate_password_hash
 
 _APP_IMPORT_TEMP = tempfile.TemporaryDirectory()
 Config.DATABASE_PATH = os.path.join(_APP_IMPORT_TEMP.name, "app-import.db")
@@ -22,7 +23,15 @@ class ApiTests(unittest.TestCase):
         self.original_monitor = application.monitor
         application.database = self.database
         application.monitor = NetworkMonitor(self.database, Config.DEVICES)
+        self.database.create_user(
+            "admin", generate_password_hash("test-password-123"), is_admin=True
+        )
         self.client = application.app.test_client()
+        login = self.client.post(
+            "/api/auth/login",
+            json={"username": "admin", "password": "test-password-123"},
+        )
+        self.assertEqual(login.status_code, 200)
 
     def tearDown(self):
         application.database = self.original_database
@@ -179,6 +188,258 @@ class ApiTests(unittest.TestCase):
             "/api/settings", json={"notification_position": []}
         )
         self.assertEqual(response.status_code, 400)
+
+    def test_api_requires_login_and_first_run_setup_creates_admin(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            unconfigured = Database(
+                os.path.join(temp_dir, "fresh.db"), Config.DEVICES
+            )
+            application.database = unconfigured
+            application.monitor = NetworkMonitor(unconfigured, Config.DEVICES)
+            guest = application.app.test_client()
+            self.assertEqual(guest.get("/api/status").status_code, 401)
+            self.assertFalse(guest.get("/api/auth").get_json()["configured"])
+            setup_client = application.app.test_client()
+            created = setup_client.post(
+                "/api/auth/setup",
+                json={"username": "owner", "password": ""},
+            )
+            self.assertEqual(created.status_code, 200)
+            self.assertTrue(created.get_json()["is_admin"])
+            self.assertEqual(
+                setup_client.post(
+                    "/api/auth/setup",
+                    json={"username": "other", "password": ""},
+                ).status_code,
+                409,
+            )
+            self.assertEqual(setup_client.get("/api/status").status_code, 200)
+            setup_client.post("/api/auth/logout")
+            self.assertEqual(
+                setup_client.post(
+                    "/api/auth/login",
+                    json={"username": "owner", "password": ""},
+                ).status_code,
+                200,
+            )
+            self.assertEqual(
+                setup_client.post(
+                    "/api/auth/login",
+                    json={"username": "owner", "password": "x"},
+                ).status_code,
+                401,
+            )
+            application.database = self.database
+            application.monitor = NetworkMonitor(self.database, Config.DEVICES)
+
+    def test_devices_can_be_added_updated_and_removed_from_database(self):
+        invalid = self.client.post(
+            "/api/devices",
+            json={"name": "Office PC", "ip": "not-an-ip", "category": "pc"},
+        )
+        self.assertEqual(invalid.status_code, 400)
+
+        created = self.client.post(
+            "/api/devices",
+            json={"name": "Office PC", "ip": "192.168.1.25", "category": "pc"},
+        )
+        self.assertEqual(created.status_code, 201)
+        device_id = created.get_json()["device"]["id"]
+        self.assertEqual(device_id, "office-pc")
+
+        updated = self.client.put(
+            f"/api/devices/{device_id}",
+            json={"name": "Office desktop", "ip": "192.168.1.26", "category": "pc-fisso"},
+        )
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(
+            next(d for d in self.database.get_device_configs() if d["id"] == device_id)["ip"],
+            "192.168.1.26",
+        )
+        self.assertEqual(self.client.delete(f"/api/devices/{device_id}").status_code, 200)
+        self.assertNotIn(device_id, {d["id"] for d in self.database.get_device_configs()})
+
+    def test_device_ping_schedule_and_notifications_are_configurable(self):
+        device_id = Config.DEVICES[0]["id"]
+        response = self.client.put(
+            f"/api/devices/{device_id}",
+            json={
+                "name": "Target PC",
+                "ip": "192.0.2.10",
+                "category": "pc",
+                "active": True,
+                "ping_enabled": False,
+                "ping_interval_seconds": 90,
+                "notifications_enabled": False,
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        device = next(
+            item
+            for item in self.database.get_device_configs()
+            if item["id"] == device_id
+        )
+        self.assertFalse(device["ping_enabled"])
+        self.assertEqual(device["ping_interval_seconds"], 90)
+        self.assertFalse(device["notifications_enabled"])
+
+        invalid = self.client.put(
+            f"/api/devices/{device_id}",
+            json={
+                "name": "Target PC",
+                "ip": "192.0.2.10",
+                "category": "pc",
+                "active": True,
+                "ping_enabled": True,
+                "ping_interval_seconds": 0,
+                "notifications_enabled": True,
+            },
+        )
+        self.assertEqual(invalid.status_code, 400)
+
+    def test_device_api_does_not_allow_disabling_the_last_active_host(self):
+        configured = self.database.get_device_configs()
+        for item in configured[1:]:
+            self.database.disable_device(item["id"])
+        only_device = configured[0]
+
+        response = self.client.put(
+            f"/api/devices/{only_device['id']}",
+            json={
+                "name": only_device["name"],
+                "ip": only_device["ip"],
+                "category": only_device["category"],
+                "active": False,
+                "ping_enabled": only_device["ping_enabled"],
+                "ping_interval_seconds": only_device["ping_interval_seconds"],
+                "notifications_enabled": only_device["notifications_enabled"],
+            },
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(len(self.database.get_device_configs()), 1)
+
+    def test_configuration_export_import_restores_devices_without_users(self):
+        self.database.set_notification_position("left")
+        self.database.save_device(
+            "retired-host",
+            "Retired host",
+            "192.0.2.200",
+            "server",
+            active=False,
+            ping_enabled=False,
+            ping_interval_seconds=45,
+            notifications_enabled=False,
+        )
+        exported = self.client.get("/api/config/export")
+        self.assertEqual(exported.status_code, 200)
+        payload = exported.get_json()
+        self.assertEqual(payload["format"], "lan-watchdog-config")
+        self.assertNotIn("users", payload)
+        self.assertIn("retired-host", {item["id"] for item in payload["devices"]})
+
+        self.database.save_device(
+            "temporary-host", "Temporary host", "192.0.2.201", "pc"
+        )
+        restored = self.client.post("/api/config/import", json=payload)
+        self.assertEqual(restored.status_code, 200)
+        self.assertEqual(self.database.get_notification_position(), "left")
+        imported_devices = self.database.get_device_configs(include_inactive=True)
+        self.assertEqual(
+            {item["id"] for item in imported_devices},
+            {item["id"] for item in payload["devices"]} | {"temporary-host"},
+        )
+        self.assertFalse(
+            next(item for item in imported_devices if item["id"] == "temporary-host")[
+                "active"
+            ]
+        )
+        retired = next(item for item in imported_devices if item["id"] == "retired-host")
+        self.assertFalse(retired["active"])
+        self.assertFalse(retired["ping_enabled"])
+        self.assertEqual(retired["ping_interval_seconds"], 45)
+        self.assertEqual(self.database.user_count(), 1)
+
+    def test_admin_can_add_users_but_regular_users_cannot_manage_users(self):
+        added = self.client.post(
+            "/api/users",
+            json={"username": "viewer", "password": "another-password-123"},
+        )
+        self.assertEqual(added.status_code, 201)
+        self.client.post("/api/auth/logout")
+        login = self.client.post(
+            "/api/auth/login",
+            json={"username": "viewer", "password": "another-password-123"},
+        )
+        self.assertEqual(login.status_code, 200)
+        self.assertEqual(self.client.get("/api/users").status_code, 403)
+        self.assertEqual(self.client.get("/api/status").status_code, 200)
+
+    def test_users_can_change_their_password_and_admin_can_reset_others(self):
+        wrong_password = self.client.put(
+            "/api/auth/password",
+            json={
+                "current_password": "incorrect",
+                "new_password": "new-password",
+            },
+        )
+        self.assertEqual(wrong_password.status_code, 401)
+
+        changed = self.client.put(
+            "/api/auth/password",
+            json={
+                "current_password": "test-password-123",
+                "new_password": "",
+            },
+        )
+        self.assertEqual(changed.status_code, 200)
+        self.client.post("/api/auth/logout")
+        self.assertEqual(
+            self.client.post(
+                "/api/auth/login",
+                json={"username": "admin", "password": ""},
+            ).status_code,
+            200,
+        )
+
+        added = self.client.post(
+            "/api/users",
+            json={"username": "resettable", "password": "initial"},
+        )
+        self.assertEqual(added.status_code, 201)
+        user_id = added.get_json()["user"]["id"]
+        reset = self.client.put(
+            f"/api/users/{user_id}/password",
+            json={"password": ""},
+        )
+        self.assertEqual(reset.status_code, 200)
+        other_client = application.app.test_client()
+        self.assertEqual(
+            other_client.post(
+                "/api/auth/login",
+                json={"username": "resettable", "password": ""},
+            ).status_code,
+            200,
+        )
+
+    def test_removed_user_sessions_are_rejected(self):
+        added = self.client.post(
+            "/api/users",
+            json={"username": "temporary", "password": "another-password-123"},
+        )
+        self.assertEqual(added.status_code, 201)
+        user_id = added.get_json()["user"]["id"]
+        other_client = application.app.test_client()
+        self.assertEqual(
+            other_client.post(
+                "/api/auth/login",
+                json={"username": "temporary", "password": "another-password-123"},
+            ).status_code,
+            200,
+        )
+
+        self.assertEqual(self.client.delete(f"/api/users/{user_id}").status_code, 200)
+        self.assertEqual(other_client.get("/api/status").status_code, 401)
 
     def test_application_import_and_api_use_temporary_database(self):
         self.assertEqual(application.database.path, self.database.path)

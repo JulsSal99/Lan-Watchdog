@@ -42,6 +42,22 @@ class MonitorTransitionTests(unittest.TestCase):
         ping.assert_not_called()
         self.assertIsNone(self.database.get_devices()[0]["last_check"])
 
+    def test_device_with_ping_disabled_is_skipped_by_dynamic_monitor(self):
+        self.database.save_device(
+            "target",
+            "Target",
+            "192.0.2.1",
+            "pc",
+            ping_enabled=False,
+        )
+        monitor = NetworkMonitor(self.database)
+        with patch.object(
+            monitor._stop, "wait", side_effect=lambda _delay: monitor._stop.set()
+        ), patch.object(monitor, "_check_device") as check_device:
+            monitor._run()
+
+        check_device.assert_not_called()
+
     def test_single_failed_ping_does_not_create_down_event(self):
         self.check_with_results([0.42, None])
         device = self.database.get_devices()[0]

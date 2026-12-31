@@ -5,6 +5,7 @@ import DeviceSection from "../components/dashboard/DeviceSection.tsx";
 import EventsSection from "../components/dashboard/EventsSection.tsx";
 import HistorySection from "../components/dashboard/HistorySection.tsx";
 import SummarySection from "../components/dashboard/SummarySection.tsx";
+import type { AuthState } from "../components/AuthGate.tsx";
 import { apiRoot, fetchJson } from "../lib/api.js";
 import { palette } from "../lib/constants.js";
 import { localTime, statusClass } from "../lib/format.js";
@@ -27,7 +28,12 @@ function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
-export default function Dashboard() {
+interface DashboardProps {
+  auth: AuthState;
+  onLogout: () => void;
+}
+
+export default function Dashboard({ auth, onLogout }: DashboardProps) {
   const [status, setStatus] = useState<StatusResponse | null>(null);
   const [summary, setSummary] = useState<SummaryResponse | null>(null);
   const [history, setHistory] = useState<HistoryResponse | null>(null);
@@ -73,6 +79,7 @@ export default function Dashboard() {
           const newlyOffline = result.devices.filter(
             (device) =>
               device.current_status === "DOWN" &&
+              device.notifications_enabled &&
               (oldStatuses === null || oldStatuses[device.id] !== "DOWN")
           );
           if (newlyOffline.length) {
@@ -229,7 +236,7 @@ export default function Dashboard() {
 
   return (
     <div className="app-shell">
-      <AppHeader status={status} />
+      <AppHeader auth={auth} onLogout={onLogout} status={status} />
       <OfflineNotifications
         notifications={notifications}
         position={notificationPosition}

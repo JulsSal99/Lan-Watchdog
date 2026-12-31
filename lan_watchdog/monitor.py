@@ -51,7 +51,10 @@ def ping_host(ip, timeout_seconds):
 class NetworkMonitor:
     def __init__(self, database, devices=None):
         self.database = database
-        self.devices = devices if devices is not None else Config.DEVICES
+        self._dynamic_devices = devices is None
+        self.devices = (
+            database.get_device_configs() if devices is None else devices
+        )
         self.interval = Config.MONITOR_INTERVAL_SECONDS
         self.timeout = Config.PING_TIMEOUT_SECONDS
         self.down_threshold = Config.CONSECUTIVE_FAILURES_FOR_DOWN
@@ -122,22 +125,57 @@ class NetworkMonitor:
 
     def _run(self):
         next_run = time.monotonic()
+        next_device_checks = {}
+        next_device_intervals = {}
         while not self._stop.is_set():
             if not self._enabled.wait():
                 continue
+            if self._dynamic_devices:
+                try:
+                    self.devices = self.database.get_device_configs()
+                except Exception:
+                    LOGGER.exception("Unable to refresh configured devices")
             cycle_started = time.monotonic()
+            now = time.monotonic()
             for device in self.devices:
                 if self._stop.is_set() or not self._enabled.is_set():
                     break
+                if not device.get("ping_enabled", True):
+                    next_device_checks.pop(device["id"], None)
+                    next_device_intervals.pop(device["id"], None)
+                    continue
+                interval = device.get("ping_interval_seconds", self.interval)
+                if next_device_intervals.get(device["id"]) != interval:
+                    next_device_checks[device["id"]] = now
+                    next_device_intervals[device["id"]] = interval
+                if now < next_device_checks.get(device["id"], now):
+                    continue
                 try:
                     self._check_device(device)
                 except Exception:
                     LOGGER.exception(
                         "Unexpected monitoring error for device %s", device["id"]
                     )
-            next_run += self.interval
-            if time.monotonic() > next_run:
-                next_run = time.monotonic()
+                next_device_checks[device["id"]] = (
+                    time.monotonic() + interval
+                )
+            active_ids = {
+                device["id"]
+                for device in self.devices
+                if device.get("ping_enabled", True)
+            }
+            next_device_checks = {
+                device_id: due
+                for device_id, due in next_device_checks.items()
+                if device_id in active_ids
+            }
+            next_device_intervals = {
+                device_id: interval
+                for device_id, interval in next_device_intervals.items()
+                if device_id in active_ids
+            }
+            next_due = min(next_device_checks.values(), default=time.monotonic() + 1)
+            next_run = min(next_due, time.monotonic() + 1)
             self._stop.wait(max(0.0, next_run - time.monotonic()))
             if time.monotonic() - cycle_started > self.interval * 2:
                 LOGGER.warning("A monitoring cycle took longer than expected")

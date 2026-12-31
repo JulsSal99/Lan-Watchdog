@@ -80,6 +80,38 @@ class DatabaseTests(unittest.TestCase):
             ["first", "second", "third"],
         )
 
+    def test_device_settings_survive_reinitialization_without_overwriting_history(self):
+        self.database.save_device("target", "Office PC", "192.0.2.9", "pc")
+
+        restarted = Database(
+            self.database_path,
+            [{"id": "target", "name": "Target", "ip": "192.0.2.1"}],
+        )
+
+        self.assertEqual(
+            restarted.get_device_configs(),
+            [
+                {
+                    "id": "target",
+                    "name": "Office PC",
+                    "ip": "192.0.2.9",
+                    "category": "pc",
+                    "active": True,
+                    "ping_enabled": True,
+                    "ping_interval_seconds": 5,
+                    "notifications_enabled": True,
+                }
+            ],
+        )
+
+    def test_disabling_device_hides_it_but_keeps_historical_events(self):
+        self.database.record_check("target", False, None, 2, 2)
+
+        self.assertTrue(self.database.disable_device("target"))
+
+        self.assertEqual(self.database.get_devices(), [])
+        self.assertEqual(self.database.get_events()["total"], 1)
+
     def test_uptime_counts_only_observed_up_and_down_intervals(self):
         start = datetime.now(timezone.utc) - timedelta(minutes=1)
         end = start + timedelta(seconds=20)

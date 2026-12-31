@@ -15,6 +15,9 @@ export interface Device {
   last_success: string | null;
   consecutive_failures: number;
   category?: string;
+  ping_enabled: boolean;
+  ping_interval_seconds: number;
+  notifications_enabled: boolean;
 }
 
 export interface StatusResponse {
@@ -102,6 +105,7 @@ export interface ChartSeries {
 export interface SettingsResponse {
   notification_position: NotificationPosition;
   monitoring_enabled: boolean;
+  default_ping_interval_seconds: number;
 }
 
 export interface MonitoringUpdateResponse {

@@ -1,16 +1,19 @@
 import csv
+import ipaddress
 import io
 import json
 import logging
 import os
+import re
 import signal
 import time
 from datetime import datetime, timezone
 
-from flask import Flask, Response, jsonify, render_template, request, url_for
+from flask import Flask, Response, jsonify, render_template, request, session, url_for
 from waitress import create_server
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
+from werkzeug.security import check_password_hash, generate_password_hash
 
 from config import Config
 from lan_watchdog.database import Database
@@ -42,6 +45,12 @@ app = Flask(__name__)
 app.debug = Config.DEBUG
 app.wsgi_app = ProxyFix(ScriptNamePathInfoFix(app.wsgi_app), x_prefix=1)
 database = Database()
+app.secret_key = database.get_session_secret()
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=os.environ.get("LAN_WATCHDOG_COOKIE_SECURE") == "1",
+)
 monitor = NetworkMonitor(database)
 
 HISTORY_RANGES = {"1h": 3600, "6h": 21600, "24h": 86400}
@@ -50,6 +59,452 @@ EVENT_PERIODS = {"24h": 86400, "7d": 604800, "30d": 2592000}
 
 def _json_error(message, code):
     return jsonify({"error": message}), code
+
+
+@app.before_request
+def require_login_for_api():
+    if not request.path.startswith("/api/") or request.endpoint in {
+        "api_auth",
+        "api_setup",
+        "api_login",
+    }:
+        return None
+    try:
+        if database.user_count() == 0:
+            return _json_error("Completa la configurazione iniziale.", 401)
+    except Exception:
+        LOGGER.exception("Unable to verify application users")
+        return _json_error("Impossibile verificare l'autenticazione.", 500)
+    if "user_id" not in session:
+        return _json_error("Accesso richiesto.", 401)
+    try:
+        user = database.get_user_by_id(session["user_id"])
+    except Exception:
+        LOGGER.exception("Unable to verify the current user")
+        return _json_error("Impossibile verificare l'autenticazione.", 500)
+    if user is None:
+        session.clear()
+        return _json_error("Accesso richiesto.", 401)
+    session["username"] = user["username"]
+    session["is_admin"] = bool(user["is_admin"])
+    return None
+
+
+@app.get("/api/auth")
+def api_auth():
+    try:
+        configured = database.user_count() > 0
+        if not configured:
+            return jsonify(
+                {"configured": False, "authenticated": False, "user": None}
+            )
+        current_user = (
+            database.get_user_by_id(session["user_id"])
+            if "user_id" in session
+            else None
+        )
+        if current_user is None:
+            session.clear()
+        return jsonify(
+            {
+                "configured": True,
+                "authenticated": current_user is not None,
+                "user": current_user["username"] if current_user else None,
+                "is_admin": bool(current_user["is_admin"]) if current_user else False,
+            }
+        )
+    except Exception:
+        LOGGER.exception("Unable to read authentication state")
+        return _json_error("Impossibile verificare l'autenticazione.", 500)
+
+
+@app.post("/api/auth/setup")
+def api_setup():
+    if database.user_count():
+        return _json_error("La configurazione iniziale è già stata completata.", 409)
+    data = request.get_json(silent=True)
+    username, password, error = _credentials_from_request(data)
+    if error:
+        return _json_error(error, 400)
+    try:
+        user_id, _ = database.create_user(
+            username, generate_password_hash(password), is_admin=True
+        )
+        session.clear()
+        session.permanent = True
+        session.update(user_id=user_id, username=username, is_admin=True)
+        return jsonify({"authenticated": True, "user": username, "is_admin": True})
+    except Exception:
+        LOGGER.exception("Unable to create the initial administrator")
+        return _json_error("Impossibile completare la configurazione iniziale.", 500)
+
+
+@app.post("/api/auth/login")
+def api_login():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return _json_error("Credenziali non valide.", 400)
+    username = data.get("username")
+    password = data.get("password")
+    if (
+        not isinstance(username, str)
+        or not isinstance(password, str)
+    ):
+        return _json_error("Credenziali non valide.", 400)
+    try:
+        user = database.get_user_by_username(username.strip())
+        if not user or not check_password_hash(user["password_hash"], password):
+            return _json_error("Nome utente o password non corretti.", 401)
+        session.clear()
+        session.permanent = True
+        session.update(
+            user_id=user["id"],
+            username=user["username"],
+            is_admin=bool(user["is_admin"]),
+        )
+        return jsonify(
+            {
+                "authenticated": True,
+                "user": user["username"],
+                "is_admin": bool(user["is_admin"]),
+            }
+        )
+    except Exception:
+        LOGGER.exception("Unable to authenticate user")
+        return _json_error("Impossibile effettuare l'accesso.", 500)
+
+
+@app.post("/api/auth/logout")
+def api_logout():
+    session.clear()
+    return jsonify({"authenticated": False})
+
+
+@app.put("/api/auth/password")
+def api_change_own_password():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return _json_error("Dati password non validi.", 400)
+    current_password = data.get("current_password")
+    new_password = data.get("new_password")
+    if not isinstance(current_password, str) or not isinstance(new_password, str):
+        return _json_error("Le password devono essere stringhe.", 400)
+    try:
+        user = database.get_user_by_username(session["username"])
+        if not user or not check_password_hash(
+            user["password_hash"], current_password
+        ):
+            return _json_error("La password attuale non è corretta.", 401)
+        database.update_user_password(
+            session["user_id"], generate_password_hash(new_password)
+        )
+        return jsonify({"updated": True})
+    except Exception:
+        LOGGER.exception("Unable to update current user's password")
+        return _json_error("Impossibile modificare la password.", 500)
+
+
+def _credentials_from_request(data):
+    if not isinstance(data, dict):
+        return None, None, "Dati di configurazione non validi."
+    username = data.get("username")
+    password = data.get("password")
+    if not isinstance(username, str) or not re.fullmatch(
+        r"[A-Za-z0-9_.-]{3,32}", username
+    ):
+        return None, None, (
+            "Il nome utente deve contenere 3-32 caratteri: lettere, numeri, "
+            "punto, trattino o underscore."
+        )
+    return username, password, None
+
+
+def _is_admin():
+    return bool(session.get("is_admin"))
+
+
+DEVICE_CATEGORIES = {
+    "router",
+    "access-point",
+    "pc",
+    "server",
+    "laptop",
+    "pc-fisso",
+    "cellulare",
+    "generico",
+}
+
+
+def _validate_device(data):
+    if not isinstance(data, dict):
+        return None, "Dati dispositivo non validi."
+    name = data.get("name")
+    ip = data.get("ip")
+    category = data.get("category", "generico")
+    if not isinstance(name, str) or not name.strip() or len(name.strip()) > 80:
+        return None, "Il nome deve contenere da 1 a 80 caratteri."
+    if not isinstance(ip, str):
+        return None, "Inserisci un indirizzo IP valido."
+    try:
+        ipaddress.ip_address(ip.strip())
+    except ValueError:
+        return None, "Inserisci un indirizzo IPv4 o IPv6 valido."
+    if not isinstance(category, str) or category not in DEVICE_CATEGORIES:
+        return None, "Categoria dispositivo non valida."
+    active = data.get("active", True)
+    ping_enabled = data.get("ping_enabled", True)
+    notifications_enabled = data.get("notifications_enabled", True)
+    ping_interval_seconds = data.get(
+        "ping_interval_seconds", Config.MONITOR_INTERVAL_SECONDS
+    )
+    if any(
+        not isinstance(value, bool)
+        for value in (active, ping_enabled, notifications_enabled)
+    ):
+        return None, "Le opzioni attivo, ping e notifiche devono essere booleane."
+    if (
+        type(ping_interval_seconds) is not int
+        or not 1 <= ping_interval_seconds <= 86400
+    ):
+        return None, "L'intervallo ping deve essere tra 1 e 86400 secondi."
+    return {
+        "name": name.strip(),
+        "ip": ip.strip(),
+        "category": category,
+        "active": active,
+        "ping_enabled": ping_enabled,
+        "ping_interval_seconds": ping_interval_seconds,
+        "notifications_enabled": notifications_enabled,
+    }, None
+
+
+def _validate_config_payload(data):
+    if (
+        not isinstance(data, dict)
+        or data.get("format") != "lan-watchdog-config"
+        or type(data.get("version")) is not int
+        or data.get("version") != 1
+    ):
+        return None, None, "File di configurazione non valido o versione non supportata."
+    notification_position = data.get("notification_position")
+    if notification_position not in ("left", "right"):
+        return None, None, "Posizione notifiche non valida nel file."
+    devices = data.get("devices")
+    if not isinstance(devices, list) or not 1 <= len(devices) <= 500:
+        return None, None, "Il file deve contenere da 1 a 500 dispositivi."
+    normalized = []
+    seen_ids = set()
+    active_count = 0
+    for item in devices:
+        if not isinstance(item, dict):
+            return None, None, "Configurazione dispositivo non valida."
+        device_id = item.get("id")
+        if not isinstance(device_id, str) or not re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", device_id
+        ):
+            return None, None, "ID dispositivo non valido nel file."
+        if device_id in seen_ids:
+            return None, None, "Il file contiene ID dispositivo duplicati."
+        seen_ids.add(device_id)
+        device, error = _validate_device(item)
+        if error:
+            return None, None, error
+        if device["active"]:
+            active_count += 1
+        normalized.append({"id": device_id, **device})
+    if active_count == 0:
+        return None, None, "È necessario avere almeno un dispositivo attivo."
+    return normalized, notification_position, None
+
+
+def _device_id_for_name(name):
+    base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "dispositivo"
+    candidate = base
+    suffix = 2
+    configured_ids = {
+        item["id"] for item in database.get_device_configs(include_inactive=True)
+    }
+    while candidate in configured_ids:
+        candidate = f"{base}-{suffix}"
+        suffix += 1
+    return candidate
+
+
+@app.route("/api/devices", methods=["GET", "POST"])
+def api_devices():
+    if request.method == "GET":
+        try:
+            return jsonify(
+                {"devices": database.get_device_configs(include_inactive=True)}
+            )
+        except Exception:
+            LOGGER.exception("Unable to read configured devices")
+            return _json_error("Impossibile leggere i dispositivi.", 500)
+
+    device, error = _validate_device(request.get_json(silent=True))
+    if error:
+        return _json_error(error, 400)
+    try:
+        if not device["active"] and not database.get_device_configs():
+            return _json_error("È necessario mantenere almeno un dispositivo attivo.", 400)
+        device_id = _device_id_for_name(device["name"])
+        database.save_device(device_id, **device)
+        return jsonify({"device": {"id": device_id, **device}}), 201
+    except Exception:
+        LOGGER.exception("Unable to save configured device")
+        return _json_error("Impossibile salvare il dispositivo.", 500)
+
+
+@app.route("/api/devices/<device_id>", methods=["PUT", "DELETE"])
+def api_device(device_id):
+    devices = database.get_device_configs(include_inactive=True)
+    stored_device = next((item for item in devices if item["id"] == device_id), None)
+    if stored_device is None:
+        return _json_error("Dispositivo non trovato.", 404)
+    if request.method == "PUT":
+        updated_device, error = _validate_device(request.get_json(silent=True))
+        if error:
+            return _json_error(error, 400)
+        try:
+            active_count = sum(item["active"] for item in devices)
+            remaining_active = (
+                active_count
+                - int(stored_device["active"])
+                + int(updated_device["active"])
+            )
+            if remaining_active < 1:
+                return _json_error(
+                    "È necessario mantenere almeno un dispositivo attivo.", 400
+                )
+            database.save_device(device_id, **updated_device)
+            return jsonify({"device": {"id": device_id, **updated_device}})
+        except Exception:
+            LOGGER.exception("Unable to update configured device")
+            return _json_error("Impossibile aggiornare il dispositivo.", 500)
+    active_count = sum(item["active"] for item in devices)
+    if stored_device["active"] and active_count <= 1:
+        return _json_error("È necessario mantenere almeno un dispositivo.", 400)
+    try:
+        database.disable_device(device_id)
+        return jsonify({"deleted": True})
+    except Exception:
+        LOGGER.exception("Unable to remove configured device")
+        return _json_error("Impossibile rimuovere il dispositivo.", 500)
+
+
+@app.get("/api/config/export")
+def api_export_config():
+    try:
+        payload = {
+            "format": "lan-watchdog-config",
+            "version": 1,
+            "exported_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "notification_position": database.get_notification_position(),
+            "devices": database.get_device_configs(include_inactive=True),
+        }
+        return Response(
+            json.dumps(payload, ensure_ascii=False, indent=2),
+            mimetype="application/json",
+            headers={
+                "Content-Disposition": 'attachment; filename="lan-watchdog-config.json"'
+            },
+        )
+    except Exception:
+        LOGGER.exception("Unable to export application configuration")
+        return _json_error("Impossibile esportare la configurazione.", 500)
+
+
+@app.post("/api/config/import")
+def api_import_config():
+    devices, notification_position, error = _validate_config_payload(
+        request.get_json(silent=True)
+    )
+    if error:
+        return _json_error(error, 400)
+    try:
+        database.replace_device_configs(devices, notification_position)
+        return jsonify(
+            {
+                "imported": len(devices),
+                "notification_position": notification_position,
+            }
+        )
+    except Exception:
+        LOGGER.exception("Unable to import application configuration")
+        return _json_error("Impossibile importare la configurazione.", 500)
+
+
+@app.route("/api/users", methods=["GET", "POST"])
+def api_users():
+    if not _is_admin():
+        return _json_error("Permessi insufficienti.", 403)
+    if request.method == "GET":
+        try:
+            return jsonify({"users": database.get_users()})
+        except Exception:
+            LOGGER.exception("Unable to read users")
+            return _json_error("Impossibile leggere gli utenti.", 500)
+    username, password, error = _credentials_from_request(
+        request.get_json(silent=True)
+    )
+    if error:
+        return _json_error(error, 400)
+    try:
+        user_id, _ = database.create_user(
+            username, generate_password_hash(password)
+        )
+        return jsonify(
+            {"user": {"id": user_id, "username": username, "is_admin": False}}
+        ), 201
+    except Exception as exc:
+        if "UNIQUE constraint failed: users.username" in str(exc):
+            return _json_error("Esiste già un utente con questo nome.", 409)
+        LOGGER.exception("Unable to create user")
+        return _json_error("Impossibile creare l'utente.", 500)
+
+
+@app.put("/api/users/<int:user_id>/password")
+def api_reset_user_password(user_id):
+    if not _is_admin():
+        return _json_error("Permessi insufficienti.", 403)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get("password"), str):
+        return _json_error("La password deve essere una stringa.", 400)
+    try:
+        if not database.get_user_by_id(user_id):
+            return _json_error("Utente non trovato.", 404)
+        database.update_user_password(
+            user_id, generate_password_hash(data["password"])
+        )
+        return jsonify({"updated": True})
+    except Exception:
+        LOGGER.exception("Unable to reset user password")
+        return _json_error("Impossibile modificare la password.", 500)
+
+
+@app.delete("/api/users/<int:user_id>")
+def api_delete_user(user_id):
+    if not _is_admin():
+        return _json_error("Permessi insufficienti.", 403)
+    if user_id == session.get("user_id"):
+        return _json_error(
+            "Non puoi eliminare l'utente con cui hai effettuato l'accesso.", 400
+        )
+    try:
+        user = next((item for item in database.get_users() if item["id"] == user_id), None)
+        if not user:
+            return _json_error("Utente non trovato.", 404)
+        if user["is_admin"] and sum(
+            item["is_admin"] for item in database.get_users()
+        ) <= 1:
+            return _json_error(
+                "È necessario mantenere almeno un amministratore.", 400
+            )
+        database.delete_user(user_id)
+        return jsonify({"deleted": True})
+    except Exception:
+        LOGGER.exception("Unable to remove user")
+        return _json_error("Impossibile eliminare l'utente.", 500)
 
 
 @app.get("/")
@@ -121,6 +576,7 @@ def api_settings():
                 {
                     "notification_position": database.get_notification_position(),
                     "monitoring_enabled": monitor.enabled,
+                    "default_ping_interval_seconds": Config.MONITOR_INTERVAL_SECONDS,
                 }
             )
         except Exception:
@@ -175,7 +631,9 @@ def api_events():
     period = request.args.get("period", "30d")
     if period not in EVENT_PERIODS and period != "all":
         return _json_error("Parametro period non valido.", 400)
-    if device_id and device_id not in {device["id"] for device in Config.DEVICES}:
+    if device_id and device_id not in {
+        device["id"] for device in database.get_device_configs()
+    }:
         return _json_error("Dispositivo non valido.", 400)
     try:
         page = int(request.args.get("page", "1"))
@@ -214,7 +672,7 @@ def api_summary():
     }
     devices = {}
     try:
-        for device in Config.DEVICES:
+        for device in database.get_device_configs():
             daily = database.get_uptime(device["id"], day_start, now)
             monthly = database.get_uptime(device["id"], month_start, now)
             devices[device["id"]] = {

@@ -18,6 +18,10 @@ Da un dispositivo collegato alla stessa rete locale, aprire il browser e visitar
 
 **http://IP_DEL_RASPBERRY:5000**
 
+Al primo avvio, creare il nome utente e la password dell'amministratore. Per gli
+accessi successivi usare le credenziali create. L'amministratore può aggiungere
+altri utenti da **Impostazioni**.
+
 La dashboard mostra:
 - Stato generale della rete.
 - Stato dei dispositivi monitorati.
@@ -156,9 +160,11 @@ La cartella generata resta inclusa in Git e nel trasferimento SFTP; non escluder
 sincronizzare il progetto con `SFTP: Sync Local -> Remote` e riavviare il servizio.
 Per sviluppo interattivo, avviare Flask e usare `npm run dev` in un secondo terminale.
 
-La pagina separata `/settings` contiene lo switch dei ping e la preferenza per
-posizionare a sinistra o a destra gli avvisi di dispositivo offline. La posizione
-viene salvata nel database SQLite.
+La pagina separata `/settings` permette di configurare i dispositivi monitorati,
+gestire gli utenti, sospendere o riprendere i ping e scegliere la posizione degli
+avvisi di dispositivo offline. Per ogni dispositivo si possono scegliere icona,
+attivazione, ping, intervallo e notifiche. Dispositivi, utenti e preferenze
+vengono salvati nel database SQLite.
 
 Di conseguenza, quando viene salvato un file in VS Code, questo viene trasferito automaticamente sul Raspberry Pi.
 
@@ -243,9 +249,10 @@ riprendere in tempo reale i ping di tutti i dispositivi. Quando sono sospesi,
 la dashboard e lo storico restano disponibili e mostrano l'ultima misurazione.
 La preferenza vale fino al riavvio del servizio.
 
-I dispositivi e le impostazioni locali sono definiti in `config.json`.
-All'avvio il programma usa `config.json`; se il file non esiste, usa i valori di `config.example.json`.
-Durante la distribuzione, creare `config.json` copiando l'esempio e modificare solo questo file:
+`config.json` mantiene i parametri tecnici dell'applicazione e fornisce i
+dispositivi iniziali quando si crea un database nuovo. All'avvio il programma usa
+`config.json`; se il file non esiste, usa i valori di `config.example.json`.
+Durante la distribuzione, creare `config.json` copiando l'esempio:
 
 ```bash
 cp config.example.json config.json
@@ -264,7 +271,14 @@ Parametri principali:
 | Conservazione eventi chiusi | 90 giorni |
 | Dimensione massima storico dashboard | 240 punti |
 
-Per modificare dispositivi o parametri, intervenire in `config.json` e riavviare il servizio.
+Per cambiare i dispositivi dopo il primo avvio, usare **Impostazioni**: il
+database è la fonte persistente per la configurazione live, che si applica al
+monitoraggio senza riavviare il servizio. La stessa pagina permette di esportare
+e importare un file JSON con i dispositivi e le preferenze di visualizzazione.
+Il file non include utenti o password; i dispositivi assenti dal file importato
+vengono disattivati, senza cancellare i relativi dati storici.
+Per cambiare i parametri tecnici, intervenire in `config.json` e riavviare il
+servizio.
 
 Ogni dispositivo può avere una categoria e una relativa icona nella dashboard:
 
@@ -320,6 +334,8 @@ Contiene:
 - Misurazioni di rete.
 - Eventi di disconnessione e ripristino.
 - Informazioni necessarie al calcolo dell'uptime.
+- Dispositivi monitorati, utenti (password salvate come hash) e preferenze
+  dell'applicazione.
 
 Le misurazioni più vecchie del limite configurato vengono eliminate periodicamente. Gli eventi chiusi vengono conservati per 90 giorni; gli eventi DOWN ancora aperti non vengono eliminati. Lo spazio liberato nel database SQLite viene riutilizzato; la dimensione del file non necessariamente diminuisce subito.
 

@@ -1,4 +1,5 @@
 import os
+import secrets
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -50,6 +51,14 @@ class DatabaseCore:
                     id TEXT PRIMARY KEY,
                     name TEXT NOT NULL,
                     ip TEXT NOT NULL,
+                    category TEXT NOT NULL DEFAULT 'generico',
+                    enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+                    ping_enabled INTEGER NOT NULL DEFAULT 1
+                        CHECK (ping_enabled IN (0, 1)),
+                    ping_interval_seconds INTEGER NOT NULL DEFAULT 5
+                        CHECK (ping_interval_seconds BETWEEN 1 AND 86400),
+                    notifications_enabled INTEGER NOT NULL DEFAULT 1
+                        CHECK (notifications_enabled IN (0, 1)),
                     current_status TEXT NOT NULL DEFAULT 'UNKNOWN'
                         CHECK (current_status IN ('UP', 'DOWN', 'UNKNOWN')),
                     latency_ms REAL,
@@ -80,6 +89,13 @@ class DatabaseCore:
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                    password_hash TEXT NOT NULL,
+                    is_admin INTEGER NOT NULL DEFAULT 0 CHECK (is_admin IN (0, 1)),
+                    created_at TEXT NOT NULL
+                );
                 CREATE INDEX IF NOT EXISTS idx_measurements_device_time
                     ON measurements(device_id, timestamp);
                 CREATE INDEX IF NOT EXISTS idx_measurements_device_id
@@ -93,6 +109,47 @@ class DatabaseCore:
                     WHERE event_type = 'DOWN' AND ended_at IS NULL;
                 """
             )
+            device_columns = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(devices)")
+            }
+            if "category" not in device_columns:
+                connection.execute(
+                    "ALTER TABLE devices ADD COLUMN category TEXT NOT NULL "
+                    "DEFAULT 'generico'"
+                )
+                connection.executemany(
+                    "UPDATE devices SET category = ? WHERE id = ?",
+                    [
+                        (device.get("category", "generico"), device["id"])
+                        for device in self.devices
+                    ],
+                )
+            if "enabled" not in device_columns:
+                connection.execute(
+                    "ALTER TABLE devices ADD COLUMN enabled INTEGER NOT NULL "
+                    "DEFAULT 1 CHECK (enabled IN (0, 1))"
+                )
+            if "ping_enabled" not in device_columns:
+                connection.execute(
+                    "ALTER TABLE devices ADD COLUMN ping_enabled INTEGER NOT NULL "
+                    "DEFAULT 1 CHECK (ping_enabled IN (0, 1))"
+                )
+            if "ping_interval_seconds" not in device_columns:
+                connection.execute(
+                    "ALTER TABLE devices ADD COLUMN ping_interval_seconds "
+                    "INTEGER NOT NULL DEFAULT 5 "
+                    "CHECK (ping_interval_seconds BETWEEN 1 AND 86400)"
+                )
+                connection.execute(
+                    "UPDATE devices SET ping_interval_seconds = ?",
+                    (Config.MONITOR_INTERVAL_SECONDS,),
+                )
+            if "notifications_enabled" not in device_columns:
+                connection.execute(
+                    "ALTER TABLE devices ADD COLUMN notifications_enabled "
+                    "INTEGER NOT NULL DEFAULT 1 CHECK (notifications_enabled IN (0, 1))"
+                )
             connection.execute(
                 """
                 INSERT INTO app_settings (key, value)
@@ -100,14 +157,27 @@ class DatabaseCore:
                 ON CONFLICT(key) DO NOTHING
                 """
             )
-            connection.executemany(
-                """
-                INSERT INTO devices (id, name, ip)
-                VALUES (?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET name = excluded.name, ip = excluded.ip
-                """,
-                [(d["id"], d["name"], d["ip"]) for d in self.devices],
-            )
+            has_devices = connection.execute(
+                "SELECT 1 FROM devices LIMIT 1"
+            ).fetchone()
+            if not has_devices:
+                connection.executemany(
+                    """
+                    INSERT INTO devices
+                        (id, name, ip, category, ping_interval_seconds)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    [
+                        (
+                            d["id"],
+                            d["name"],
+                            d["ip"],
+                            d.get("category", "generico"),
+                            Config.MONITOR_INTERVAL_SECONDS,
+                        )
+                        for d in self.devices
+                    ],
+                )
 
     def get_notification_position(self):
         with self.connect() as connection:
@@ -132,32 +202,184 @@ class DatabaseCore:
     def get_devices(self):
         with self.connect() as connection:
             rows = connection.execute(
-                "SELECT id, name, ip, current_status, latency_ms, packet_loss, "
-                "last_check, last_success, consecutive_failures "
-                "FROM devices ORDER BY rowid"
+                "SELECT id, name, ip, category, ping_enabled, "
+                "ping_interval_seconds, notifications_enabled, "
+                "CASE WHEN ping_enabled = 1 THEN current_status ELSE 'UNKNOWN' END "
+                "AS current_status, latency_ms, packet_loss, last_check, last_success, "
+                "consecutive_failures "
+                "FROM devices WHERE enabled = 1 ORDER BY rowid"
             ).fetchall()
-            rows_by_id = {row["id"]: dict(row) for row in rows}
-            result = []
-            for device in self.devices:
-                item = rows_by_id.get(
-                    device["id"],
-                    {
-                        "id": device["id"],
-                        "name": device["name"],
-                        "ip": device["ip"],
-                        "current_status": "UNKNOWN",
-                        "latency_ms": None,
-                        "packet_loss": 0,
-                        "last_check": None,
-                        "last_success": None,
-                        "consecutive_failures": 0,
-                    },
-                )
-                item["name"] = device["name"]
-                item["ip"] = device["ip"]
-                item["category"] = device.get("category", "generico")
-                result.append(item)
+            result = [dict(row) for row in rows]
+            for item in result:
+                item["ping_enabled"] = bool(item["ping_enabled"])
+                item["notifications_enabled"] = bool(item["notifications_enabled"])
             return result
+
+    def get_device_configs(self, include_inactive=False):
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT id, name, ip, category, enabled, ping_enabled, "
+                "ping_interval_seconds, notifications_enabled FROM devices "
+                + ("" if include_inactive else "WHERE enabled = 1 ")
+                + "ORDER BY rowid"
+            ).fetchall()
+            result = [dict(row) for row in rows]
+            for item in result:
+                item["active"] = bool(item.pop("enabled"))
+                item["ping_enabled"] = bool(item["ping_enabled"])
+                item["notifications_enabled"] = bool(item["notifications_enabled"])
+            return result
+
+    def save_device(
+        self,
+        device_id,
+        name,
+        ip,
+        category,
+        active=True,
+        ping_enabled=True,
+        ping_interval_seconds=None,
+        notifications_enabled=True,
+    ):
+        if ping_interval_seconds is None:
+            ping_interval_seconds = Config.MONITOR_INTERVAL_SECONDS
+        with self.connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO devices
+                    (id, name, ip, category, enabled, ping_enabled,
+                    ping_interval_seconds, notifications_enabled)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET name = excluded.name, ip = excluded.ip,
+                    category = excluded.category, enabled = excluded.enabled,
+                    ping_enabled = excluded.ping_enabled,
+                    ping_interval_seconds = excluded.ping_interval_seconds,
+                    notifications_enabled = excluded.notifications_enabled
+                """,
+                (
+                    device_id,
+                    name,
+                    ip,
+                    category,
+                    int(active),
+                    int(ping_enabled),
+                    ping_interval_seconds,
+                    int(notifications_enabled),
+                ),
+            )
+
+    def replace_device_configs(self, devices, notification_position):
+        if notification_position not in ("left", "right"):
+            raise ValueError("Notification position must be 'left' or 'right'")
+        with self.connect() as connection:
+            connection.execute("UPDATE devices SET enabled = 0")
+            for device in devices:
+                connection.execute(
+                    """
+                    INSERT INTO devices
+                        (id, name, ip, category, enabled, ping_enabled,
+                        ping_interval_seconds, notifications_enabled)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET name = excluded.name,
+                        ip = excluded.ip, category = excluded.category,
+                        enabled = excluded.enabled, ping_enabled = excluded.ping_enabled,
+                        ping_interval_seconds = excluded.ping_interval_seconds,
+                        notifications_enabled = excluded.notifications_enabled
+                    """,
+                    (
+                        device["id"],
+                        device["name"],
+                        device["ip"],
+                        device["category"],
+                        int(device["active"]),
+                        int(device["ping_enabled"]),
+                        device["ping_interval_seconds"],
+                        int(device["notifications_enabled"]),
+                    ),
+                )
+            connection.execute(
+                """
+                INSERT INTO app_settings (key, value)
+                VALUES ('notification_position', ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                """,
+                (notification_position,),
+            )
+
+    def disable_device(self, device_id):
+        with self.connect() as connection:
+            result = connection.execute(
+                "UPDATE devices SET enabled = 0 WHERE id = ? AND enabled = 1",
+                (device_id,),
+            )
+            return result.rowcount > 0
+
+    def get_session_secret(self):
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT value FROM app_settings WHERE key = 'session_secret'"
+            ).fetchone()
+            if row:
+                return row["value"]
+            secret = secrets.token_hex(32)
+            connection.execute(
+                "INSERT INTO app_settings (key, value) VALUES ('session_secret', ?)",
+                (secret,),
+            )
+            return secret
+
+    def get_users(self):
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT id, username, is_admin, created_at FROM users ORDER BY id"
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def get_user_by_username(self, username):
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT id, username, password_hash, is_admin FROM users "
+                "WHERE username = ? COLLATE NOCASE",
+                (username,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def get_user_by_id(self, user_id):
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT id, username, is_admin FROM users WHERE id = ?",
+                (user_id,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def update_user_password(self, user_id, password_hash):
+        with self.connect() as connection:
+            result = connection.execute(
+                "UPDATE users SET password_hash = ? WHERE id = ?",
+                (password_hash, user_id),
+            )
+            return result.rowcount > 0
+
+    def create_user(self, username, password_hash, is_admin=False):
+        with self.connect() as connection:
+            is_first_user = connection.execute(
+                "SELECT 1 FROM users LIMIT 1"
+            ).fetchone() is None
+            cursor = connection.execute(
+                "INSERT INTO users (username, password_hash, is_admin, created_at) "
+                "VALUES (?, ?, ?, ?)",
+                (username, password_hash, int(is_admin or is_first_user), utc_now()),
+            )
+            return cursor.lastrowid, is_first_user
+
+    def delete_user(self, user_id):
+        with self.connect() as connection:
+            result = connection.execute("DELETE FROM users WHERE id = ?", (user_id,))
+            return result.rowcount > 0
+
+    def user_count(self):
+        with self.connect() as connection:
+            return connection.execute("SELECT COUNT(*) FROM users").fetchone()[0]
 
     def prune_measurements(self, device_id, keep_checks):
         if keep_checks < 1:
