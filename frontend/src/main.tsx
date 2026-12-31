@@ -1,6 +1,10 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import "../../static/css/style.css";
+import "./styles/global.css";
+import "./styles/dashboard.css";
+import "./styles/device-details.css";
+import "./styles/auth.css";
+import "./styles/settings.css";
 import AuthGate, { type AuthState } from "./components/AuthGate.tsx";
 import { apiRoot, fetchJson } from "./lib/api.js";
 import Dashboard from "./pages/Dashboard.tsx";

@@ -18,6 +18,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from config import Config
 from lan_watchdog.database import Database
 from lan_watchdog.diagnostics import diagnose
+from lan_watchdog.device_info import get_neighbor_info
 from lan_watchdog.link_test import run_link_test
 from lan_watchdog.monitor import NetworkMonitor
 from lan_watchdog.traceroute import TracerouteUnavailable, run_traceroute
@@ -624,6 +625,7 @@ def api_device_details(device_id):
             {},
         )
         traceroute = run_traceroute(device["ip"], protocol)
+        neighbor = get_neighbor_info(device["ip"])
         return jsonify(
             {
                 "device": {
@@ -638,6 +640,7 @@ def api_device_details(device_id):
                     "consecutive_failures": current.get("consecutive_failures", 0),
                     "daily_uptime_percent": _uptime_percent(uptime),
                 },
+                "neighbor": neighbor,
                 "traceroute": traceroute,
             }
         )

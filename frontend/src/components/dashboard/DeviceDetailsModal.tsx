@@ -8,6 +8,12 @@ interface DeviceDetailsResponse {
   device: Device & {
     daily_uptime_percent: number | null;
   };
+  neighbor: {
+    mac_address: string | null;
+    interface: string | null;
+    state: string | null;
+    note: string | null;
+  };
   traceroute: {
     command: string;
     protocol: TracerouteProtocol;
@@ -125,103 +131,130 @@ export default function DeviceDetailsModal({
             ×
           </button>
         </div>
-        <DeviceLinkTestPanel deviceId={device.id} />
-
-        <div className="traceroute-tabs" role="group" aria-label="Protocollo traceroute">
-          {protocols.map((option) => (
-            <button
-              className={`button traceroute-tab${protocol === option.value ? " selected" : ""}`}
-              type="button"
-              key={option.value}
-              aria-pressed={protocol === option.value}
-              disabled={loading}
-              onClick={() => setProtocol(option.value)}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
-
-        {loading && (
-          <p className="device-modal-message" role="status">
-            Esecuzione del traceroute…
-          </p>
-        )}
-        {error && (
-          <div className="device-modal-error" role="alert">
-            <p>{error}</p>
-            <button
-              className="button button-secondary"
-              type="button"
-              onClick={() => setAttempt((current) => current + 1)}
-            >
-              Riprova
-            </button>
-          </div>
-        )}
-        {details && (
-          <>
-            <div className="device-modal-stats">
-              <div><span>Stato</span><strong>{details.device.current_status}</strong></div>
-              <div>
-                <span>Latenza ultima</span>
-                <strong>
-                  {details.device.latency_ms === null
-                    ? "—"
-                    : `${Number(details.device.latency_ms).toFixed(1)} ms`}
-                </strong>
-              </div>
-              <div>
-                <span>Packet loss</span>
-                <strong>
-                  {details.device.packet_loss === null
-                    ? "—"
-                    : `${Number(details.device.packet_loss).toFixed(1)}%`}
-                </strong>
-              </div>
-              <div>
-                <span>Uptime ultime 24 ore</span>
-                <strong>{percentage(details.device.daily_uptime_percent)}</strong>
-              </div>
-              <div><span>Ultimo controllo</span><strong>{localTime(details.device.last_check)}</strong></div>
-              <div><span>Ultima risposta valida</span><strong>{localTime(details.device.last_success)}</strong></div>
+        <div className="device-modal-grid">
+          <DeviceLinkTestPanel deviceId={device.id} />
+          {loading && (
+            <p className="device-modal-message" role="status">
+              Esecuzione del traceroute…
+            </p>
+          )}
+          {error && (
+            <div className="device-modal-error" role="alert">
+              <p>{error}</p>
+              <button
+                className="button button-secondary"
+                type="button"
+                onClick={() => setAttempt((current) => current + 1)}
+              >
+                Riprova
+              </button>
             </div>
-            <section className="traceroute-panel" aria-labelledby="tracerouteTitle">
-              <div className="traceroute-heading">
-                <div>
-                  <h3 id="tracerouteTitle">
-                    Traceroute {details.traceroute.protocol.toUpperCase()}
-                  </h3>
-                  <span>
-                    {details.traceroute.command} · {details.traceroute.duration_seconds}s
-                  </span>
+          )}
+          {details && (
+            <>
+              <section className="device-info-panel" aria-labelledby="deviceInfoTitle">
+                <h3 id="deviceInfoTitle">Informazioni dispositivo</h3>
+                <div className="device-modal-stats">
+                  <div>
+                    <span>Stato</span>
+                    <strong>{details.device.current_status}</strong>
+                  </div>
+                  <div>
+                    <span>Latenza ultima</span>
+                    <strong>
+                      {details.device.latency_ms === null
+                        ? "—"
+                        : `${Number(details.device.latency_ms).toFixed(1)} ms`}
+                    </strong>
+                  </div>
+                  <div>
+                    <span>Packet loss</span>
+                    <strong>
+                      {details.device.packet_loss === null
+                        ? "—"
+                        : `${Number(details.device.packet_loss).toFixed(1)}%`}
+                    </strong>
+                  </div>
+                  <div>
+                    <span>Uptime ultime 24 ore</span>
+                    <strong>{percentage(details.device.daily_uptime_percent)}</strong>
+                  </div>
+                  <div>
+                    <span>Ultimo controllo</span>
+                    <strong>{localTime(details.device.last_check)}</strong>
+                  </div>
+                  <div>
+                    <span>Ultima risposta valida</span>
+                    <strong>{localTime(details.device.last_success)}</strong>
+                  </div>
+                  <div>
+                    <span>MAC address LAN</span>
+                    <strong>{details.neighbor.mac_address || "Non rilevato"}</strong>
+                  </div>
+                  <div>
+                    <span>Interfaccia locale</span>
+                    <strong>{details.neighbor.interface || "—"}</strong>
+                  </div>
+                  <div>
+                    <span>Stato ARP</span>
+                    <strong>{details.neighbor.state || "—"}</strong>
+                  </div>
                 </div>
-                <button
-                  className="button button-quiet"
-                  type="button"
-                  disabled={loading}
-                  onClick={() => setAttempt((current) => current + 1)}
-                >
-                  Ripeti
-                </button>
-              </div>
-              {details.traceroute.timed_out && (
-                <p className="traceroute-warning" role="status">
-                  Tempo massimo raggiunto; viene mostrato l’output disponibile.
-                </p>
-              )}
-              {details.traceroute.exit_code !== null &&
-                details.traceroute.exit_code !== 0 && (
+                {details.neighbor.note && (
+                  <p className="device-modal-note">{details.neighbor.note}</p>
+                )}
+              </section>
+              <section className="traceroute-panel" aria-labelledby="tracerouteTitle">
+                <div className="traceroute-heading">
+                  <div>
+                    <h3 id="tracerouteTitle">
+                      Traceroute {details.traceroute.protocol.toUpperCase()}
+                    </h3>
+                    <span>
+                      {details.traceroute.command} · {details.traceroute.duration_seconds}s
+                    </span>
+                  </div>
+                  <button
+                    className="button button-quiet"
+                    type="button"
+                    disabled={loading}
+                    onClick={() => setAttempt((current) => current + 1)}
+                  >
+                    Ripeti
+                  </button>
+                </div>
+                <div className="traceroute-tabs" role="group" aria-label="Protocollo traceroute">
+                  {protocols.map((option) => (
+                    <button
+                      className={`button traceroute-tab${protocol === option.value ? " selected" : ""}`}
+                      type="button"
+                      key={option.value}
+                      aria-pressed={protocol === option.value}
+                      disabled={loading}
+                      onClick={() => setProtocol(option.value)}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+                {details.traceroute.timed_out && (
                   <p className="traceroute-warning" role="status">
-                    Il comando è terminato con codice {details.traceroute.exit_code}.
+                    Tempo massimo raggiunto; viene mostrato l’output disponibile.
                   </p>
                 )}
-              <pre className="traceroute-output">
-                {details.traceroute.output || "Il comando non ha prodotto output."}
-              </pre>
-            </section>
-          </>
-        )}
+                {details.traceroute.exit_code !== null &&
+                  details.traceroute.exit_code !== 0 && (
+                    <p className="traceroute-warning" role="status">
+                      Il comando è terminato con codice {details.traceroute.exit_code}.
+                    </p>
+                  )}
+                <pre className="traceroute-output">
+                  {details.traceroute.output || "Il comando non ha prodotto output."}
+                </pre>
+              </section>
+            </>
+          )}
+        </div>
       </div>
     </div>
   );

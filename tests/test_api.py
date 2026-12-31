@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import unittest
@@ -66,15 +67,25 @@ class ApiTests(unittest.TestCase):
             "timed_out": False,
             "exit_code": 0,
         }
-        with patch("app.run_traceroute", return_value=trace) as run_trace:
+        neighbor = {
+            "mac_address": "AA:BB:CC:DD:EE:FF",
+            "interface": "eth0",
+            "state": "REACHABLE",
+            "note": None,
+        }
+        with patch("app.run_traceroute", return_value=trace) as run_trace, patch(
+            "app.get_neighbor_info", return_value=neighbor
+        ) as get_neighbor:
             response = self.client.post(
                 f"/api/devices/{device['id']}/details", json={"protocol": "udp"}
             )
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_json()["device"]["ip"], device["ip"])
+        self.assertEqual(response.get_json()["neighbor"], neighbor)
         self.assertEqual(response.get_json()["traceroute"], trace)
         run_trace.assert_called_once_with(device["ip"], "udp")
+        get_neighbor.assert_called_once_with(device["ip"])
 
     def test_device_details_rejects_unknown_device_without_running_traceroute(self):
         with patch("app.run_traceroute") as run_trace:
@@ -126,7 +137,15 @@ class ApiTests(unittest.TestCase):
                 trace["protocol"] = protocol
                 with patch(
                     "app.run_traceroute", return_value=trace
-                ) as run_trace:
+                ) as run_trace, patch(
+                    "app.get_neighbor_info",
+                    return_value={
+                        "mac_address": None,
+                        "interface": None,
+                        "state": None,
+                        "note": "non disponibile",
+                    },
+                ):
                     response = self.client.post(
                         f"/api/devices/{device['id']}/details",
                         json={"protocol": protocol},
@@ -221,8 +240,14 @@ class ApiTests(unittest.TestCase):
         self.assertIn(b'href="/tests/static/react/assets/index-', response.data)
 
     def test_prefixed_static_asset_is_served_when_proxy_preserves_uri(self):
+        manifest_path = os.path.join(
+            application.app.static_folder, "react", "manifest.json"
+        )
+        with open(manifest_path, encoding="utf-8") as manifest_file:
+            css_asset = json.load(manifest_file)["index.html"]["css"][0]
+
         response = self.client.get(
-            "/tests/static/css/style.css",
+            f"/tests/static/react/{css_asset}",
             headers={"X-Forwarded-Prefix": "/tests"},
         )
         self.assertEqual(response.status_code, 200)
