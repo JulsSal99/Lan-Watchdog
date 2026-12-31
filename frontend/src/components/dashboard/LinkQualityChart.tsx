@@ -45,7 +45,7 @@ export default function LinkQualityChart({
         className="link-quality-chart"
         viewBox="0 0 620 145"
         role="img"
-        aria-label="Latenza e pacchetti persi nel test ping"
+        aria-label="Latenza e pacchetti persi nei ping in tempo reale"
       >
         <title>Andamento della latenza del test ping</title>
         <desc>
@@ -66,7 +66,7 @@ export default function LinkQualityChart({
         {segments.map((path, index) => (
           <path className="link-chart-line" d={path} key={index} />
         ))}
-        {points.map(({ sample, x, y }) => (
+        {points.map(({ sample, x, y }, index) => (
           <g key={sample.sequence}>
             {sample.latency_ms === null ? (
               <path
@@ -80,9 +80,14 @@ export default function LinkQualityChart({
                 </title>
               </circle>
             )}
-            <text className="link-chart-axis" x={x} y={bottom + 20} textAnchor="middle">
-              {sample.sequence}
-            </text>
+            {(samples.length <= 12 ||
+              index === 0 ||
+              index === samples.length - 1 ||
+              sample.sequence % 10 === 0) && (
+              <text className="link-chart-axis" x={x} y={bottom + 20} textAnchor="middle">
+                {sample.sequence}
+              </text>
+            )}
           </g>
         ))}
       </svg>

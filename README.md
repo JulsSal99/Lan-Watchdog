@@ -20,7 +20,7 @@ sudo apt install traceroute
 
 Per il traceroute UDP, in assenza di `traceroute` il server prova a usare `tracepath`. Le modalità ICMP (`-I`) e TCP (`-T`) richiedono invece `traceroute`; se il comando necessario non è disponibile, la modale mostra un errore esplicito.
 
-La qualità del collegamento viene misurata con 8 ping ICMP da 1 KiB, mostrando perdita pacchetti, latenza e grafico dei campioni. I test ping e traceroute partono dal Raspberry Pi solo su richiesta e non richiedono l'installazione o l'avvio di servizi sui dispositivi monitorati. Non viene eseguito un test di throughput: una misura attendibile richiederebbe un servizio di test in esecuzione sul dispositivo remoto. I test partono all'apertura della modale e non vengono aggiornati in background.
+La qualità del collegamento viene misurata in tempo reale con ping ICMP da 1 KiB a intervalli di circa un secondo, mostrando perdita pacchetti, latenza, jitter medio e grafico degli ultimi 60 campioni. Il monitoraggio parte automaticamente all'apertura della modale; i pulsanti Avvia e Sospendi lo controllano, e chiudere la modale interrompe i test. Ping e traceroute partono dal Raspberry Pi e non richiedono l'installazione o l'avvio di servizi sui dispositivi monitorati. Non viene eseguito un test di throughput: una misura attendibile richiederebbe un servizio di test in esecuzione sul dispositivo remoto.
 
 ## 2. Accesso alla dashboard
 

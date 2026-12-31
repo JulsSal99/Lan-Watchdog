@@ -76,16 +76,37 @@ class LinkTestTests(unittest.TestCase):
         self.assertEqual(result["received_count"], 1)
         self.assertEqual(result["packet_loss_percent"], 87.5)
 
+    def test_single_ping_sample_supports_live_measurements(self):
+        completed = subprocess.CompletedProcess(
+            args=[],
+            returncode=1,
+            stdout="",
+            stderr="",
+        )
+        with patch.object(link_test.os, "name", "posix"), patch.object(
+            link_test.subprocess, "run", return_value=completed
+        ) as run:
+            result = link_test.run_packet_loss_test(
+                "192.168.1.20", sample_count=1
+            )
+
+        self.assertEqual(run.call_args.args[0][:4], ["ping", "-n", "-c", "1"])
+        self.assertEqual(run.call_args.kwargs["timeout"], 3)
+        self.assertEqual(result["sample_count"], 1)
+        self.assertEqual(result["received_count"], 0)
+        self.assertEqual(result["packet_loss_percent"], 100)
+        self.assertIsNone(result["samples"][0]["latency_ms"])
+
     def test_link_test_runs_only_ping_statistics(self):
         packet_loss = {
             "available": True,
-            "sample_count": 8,
-            "received_count": 8,
+            "sample_count": 1,
+            "received_count": 1,
             "packet_loss_percent": 0.0,
             "average_latency_ms": 1.2,
             "minimum_latency_ms": 1.0,
             "maximum_latency_ms": 1.4,
-            "samples": [],
+            "samples": [{"sequence": 1, "latency_ms": 1.2}],
             "timed_out": False,
         }
         with patch.object(
@@ -94,7 +115,7 @@ class LinkTestTests(unittest.TestCase):
             result = link_test.run_link_test("192.168.1.20")
 
         self.assertEqual(result, {"packet_loss": packet_loss})
-        ping_test.assert_called_once_with("192.168.1.20")
+        ping_test.assert_called_once_with("192.168.1.20", sample_count=1)
 
 
 if __name__ == "__main__":

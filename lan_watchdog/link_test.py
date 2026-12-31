@@ -23,44 +23,45 @@ def _unavailable(message, timed_out=False):
     }
 
 
-def _ping_command(ip):
+def _ping_command(ip, sample_count=PING_COUNT):
     if os.name == "nt":
         return [
             "ping",
             "-n",
-            str(PING_COUNT),
+            str(sample_count),
             "-w",
             "750",
             "-l",
             str(PING_PACKET_SIZE),
             ip,
-        ], 8
+        ], max(2, sample_count)
+    max_wait_seconds = 5 if sample_count >= PING_COUNT else max(1, sample_count)
     return [
         "ping",
         "-n",
         "-c",
-        str(PING_COUNT),
+        str(sample_count),
         "-i",
         "0.2",
         "-W",
         "1",
         "-w",
-        "5",
+        str(max_wait_seconds),
         "-s",
         str(PING_PACKET_SIZE),
         ip,
-    ], 7
+    ], max_wait_seconds + 2
 
 
-def _ping_samples(output):
-    samples = [None] * PING_COUNT
+def _ping_samples(output, sample_count=PING_COUNT):
+    samples = [None] * sample_count
     if os.name == "nt":
         index = 0
         for line in output.splitlines():
             lowered = line.lower()
             if "reply from" not in lowered and "request timed out" not in lowered:
                 continue
-            if index >= PING_COUNT:
+            if index >= sample_count:
                 break
             match = PING_TIME_PATTERN.search(line)
             if match:
@@ -73,15 +74,15 @@ def _ping_samples(output):
         if not sequence:
             continue
         index = int(sequence.group(1)) - 1
-        if 0 <= index < PING_COUNT:
+        if 0 <= index < sample_count:
             latency = PING_TIME_PATTERN.search(line)
             if latency:
                 samples[index] = float(latency.group(1))
     return samples
 
 
-def run_packet_loss_test(ip):
-    command, timeout_seconds = _ping_command(ip)
+def run_packet_loss_test(ip, sample_count=PING_COUNT):
+    command, timeout_seconds = _ping_command(ip, sample_count)
     timed_out = False
     return_code = None
     try:
@@ -108,19 +109,19 @@ def run_packet_loss_test(ip):
     except OSError as exc:
         return _unavailable(f"Impossibile eseguire ping: {exc}")
 
-    samples = _ping_samples(output)
+    samples = _ping_samples(output, sample_count)
     latencies = [sample for sample in samples if sample is not None]
     if return_code == 0 and not latencies:
         return _unavailable(
             "Il comando ping non ha restituito campioni interpretabili."
         )
     received_count = len(latencies)
-    lost_count = PING_COUNT - received_count
+    lost_count = sample_count - received_count
     return {
         "available": True,
-        "sample_count": PING_COUNT,
+        "sample_count": sample_count,
         "received_count": received_count,
-        "packet_loss_percent": round(lost_count * 100.0 / PING_COUNT, 1),
+        "packet_loss_percent": round(lost_count * 100.0 / sample_count, 1),
         "average_latency_ms": (
             round(sum(latencies) / received_count, 2) if received_count else None
         ),
@@ -136,5 +137,5 @@ def run_packet_loss_test(ip):
 
 def run_link_test(ip):
     return {
-        "packet_loss": run_packet_loss_test(ip),
+        "packet_loss": run_packet_loss_test(ip, sample_count=1),
     }

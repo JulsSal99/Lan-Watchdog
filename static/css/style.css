@@ -50,7 +50,8 @@ section { margin-bottom: 34px; }.section-heading { margin-bottom: 15px; }.device
 .device-modal-stats span { margin-bottom: 7px; color: var(--faint); font-size: 9px; }
 .device-modal-stats strong { overflow: hidden; color: #d7e1ef; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .link-test-panel { margin-bottom: 16px; padding: 15px; border: 1px solid #26364b; border-radius: 10px; background: #0c1522; }
-.link-test-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin: 12px 0; }
+.link-test-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; margin: 12px 0; }
+.link-test-controls { display: flex; flex-wrap: wrap; gap: 8px; }
 .link-test-stats > div { min-width: 0; padding: 11px; border: 1px solid #26364b; border-radius: 8px; background: #101a29; }
 .link-test-stats span, .link-test-stats strong, .link-test-stats small { display: block; }
 .link-test-stats span { min-height: 23px; margin-bottom: 6px; color: var(--faint); font-size: 9px; }
