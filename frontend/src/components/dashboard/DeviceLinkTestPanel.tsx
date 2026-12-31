@@ -91,7 +91,7 @@ export default function DeviceLinkTestPanel({
     : null;
   const averageLatency = receivedSamples.length
     ? receivedSamples.reduce((sum, latency) => sum + latency, 0) /
-      receivedSamples.length
+    receivedSamples.length
     : null;
   const jitterSamples = samples.flatMap((sample, index) => {
     const previous = samples[index - 1];
@@ -103,7 +103,7 @@ export default function DeviceLinkTestPanel({
   });
   const averageJitter = jitterSamples.length
     ? jitterSamples.reduce((sum, jitter) => sum + jitter, 0) /
-      jitterSamples.length
+    jitterSamples.length
     : null;
 
   return (
@@ -114,28 +114,31 @@ export default function DeviceLinkTestPanel({
           <span>Ping ICMP in tempo reale · ultimi {MAX_SAMPLES} campioni</span>
         </div>
         <div className="link-test-controls">
-          <button
-            className="button button-primary"
-            type="button"
-            disabled={running}
-            onClick={() => {
-              setLoading(true);
-              setRunning(true);
-            }}
-          >
-            Avvia
-          </button>
-          <button
-            className="button button-secondary"
-            type="button"
-            disabled={!running}
-            onClick={() => {
-              setLoading(false);
-              setRunning(false);
-            }}
-          >
-            Sospendi
-          </button>
+          {running ? (
+            <button
+              className="button button-secondary"
+              type="button"
+              disabled={!running}
+              onClick={() => {
+                setLoading(false);
+                setRunning(false);
+              }}
+            >
+              Sospendi
+            </button>
+          ) : (
+            <button
+              className="button button-primary"
+              type="button"
+              disabled={running}
+              onClick={() => {
+                setLoading(true);
+                setRunning(true);
+              }}
+            >
+              Avvia
+            </button>
+          )}
         </div>
       </div>
       <p className="device-modal-message" role="status">
