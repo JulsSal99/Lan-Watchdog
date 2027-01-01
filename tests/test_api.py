@@ -44,6 +44,7 @@ class ApiTests(unittest.TestCase):
     def test_required_api_endpoints_return_json(self):
         for path in (
             "/api/status",
+            "/api/network",
             "/api/settings",
             "/api/history",
             "/api/events",
@@ -192,6 +193,42 @@ class ApiTests(unittest.TestCase):
         response = self.client.get("/settings")
         self.assertEqual(response.status_code, 200)
         self.assertIn(b'name="settings-root" content="/settings"', response.data)
+
+    def test_network_page_and_local_network_api_are_available(self):
+        page = self.client.get("/network")
+        self.assertEqual(page.status_code, 200)
+
+        configured_device = self.database.get_device_configs()[0]
+        snapshot = {
+            "interfaces": [
+                {
+                    "name": "eth0",
+                    "address": "192.168.1.10",
+                    "network": "192.168.1.0/24",
+                    "gateway": "192.168.1.1",
+                }
+            ],
+            "neighbors": [
+                {
+                    "ip": configured_device["ip"],
+                    "mac_address": "AA:BB:CC:DD:EE:FF",
+                    "interface": "eth0",
+                    "state": "REACHABLE",
+                }
+            ],
+            "notes": [],
+        }
+        with patch("app.get_network_snapshot", return_value=snapshot):
+            response = self.client.get("/api/network")
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        self.assertEqual(payload["default_gateway"], "192.168.1.1")
+        self.assertIsNotNone(payload["generated_at"])
+        self.assertEqual(
+            payload["neighbors"][0]["device_name"],
+            configured_device["name"],
+        )
 
     def test_homepage_serves_built_react_entrypoint(self):
         response = self.client.get("/")

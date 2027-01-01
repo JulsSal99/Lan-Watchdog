@@ -4,6 +4,7 @@ export const appRoot =
   document.querySelector('meta[name="app-root"]')?.content || "/";
 export const settingsRoot =
   document.querySelector('meta[name="settings-root"]')?.content || "/settings";
+export const networkRoot = `${appRoot.replace(/\/+$/, "")}/network` || "/network";
 export const iconRoot =
   document.querySelector('meta[name="icon-root"]')?.content || "/static/icons/";
 

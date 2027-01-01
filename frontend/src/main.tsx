@@ -5,9 +5,11 @@ import "./styles/dashboard.css";
 import "./styles/device-details.css";
 import "./styles/auth.css";
 import "./styles/settings.css";
+import "./styles/network.css";
 import AuthGate, { type AuthState } from "./components/AuthGate.tsx";
 import { apiRoot, appRoot, fetchJson } from "./lib/api.js";
 import Dashboard from "./pages/Dashboard.tsx";
+import NetworkPage from "./pages/NetworkPage.tsx";
 import SettingsPage from "./pages/SettingsPage.tsx";
 
 const root = document.getElementById("root");
@@ -81,12 +83,17 @@ function Application() {
   }
 
   const isSettings = window.location.pathname.replace(/\/+$/, "").endsWith("/settings");
+  const isNetwork = window.location.pathname.replace(/\/+$/, "").endsWith("/network");
   return (
     <>
       {error && <div className="error-notice auth-error" role="alert">{error}</div>}
-      {isSettings
-        ? <SettingsPage auth={auth} onLogout={logout} />
-        : <Dashboard auth={auth} onLogout={logout} />}
+      {isSettings ? (
+        <SettingsPage auth={auth} onLogout={logout} />
+      ) : isNetwork ? (
+        <NetworkPage auth={auth} onLogout={logout} />
+      ) : (
+        <Dashboard auth={auth} onLogout={logout} />
+      )}
     </>
   );
 }

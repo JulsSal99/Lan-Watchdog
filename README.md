@@ -42,6 +42,12 @@ La dashboard mostra:
 - Eventi di disconnessione.
 - Statistiche di uptime.
 
+La scheda **Network** mostra le interfacce IPv4, le reti/gateway e i dispositivi
+già presenti nella cache ARP del server. È una lettura passiva: non vengono
+scansionati gli indirizzi della subnet. La ricerca di un router controlla solo
+se il suo IP è nella cache locale; per consultare la tabella ARP del modem
+servirebbe un'integrazione specifica per quel modello con credenziali autorizzate.
+
 ## 3. Avvio automatico
 
 LAN Watchdog è configurato come servizio **systemd**.

@@ -30,6 +30,7 @@ from lan_watchdog.diagnostics import diagnose
 from lan_watchdog.device_info import get_neighbor_info
 from lan_watchdog.link_test import run_link_test
 from lan_watchdog.monitor import NetworkMonitor
+from lan_watchdog.network_info import get_network_snapshot
 from lan_watchdog.traceroute import TracerouteUnavailable, run_traceroute
 
 logging.basicConfig(
@@ -549,6 +550,11 @@ def settings_page():
     return _render_frontend()
 
 
+@app.get("/network")
+def network_page():
+    return _render_frontend()
+
+
 @app.get("/manifest.webmanifest")
 def pwa_manifest():
     app_root = url_for("index")
@@ -646,6 +652,33 @@ def api_status():
             "devices": devices,
         }
     )
+
+
+@app.get("/api/network")
+def api_network():
+    try:
+        snapshot = get_network_snapshot()
+        configured_devices = {
+            item["ip"]: item["name"]
+            for item in database.get_device_configs(include_inactive=True)
+        }
+        for neighbor in snapshot["neighbors"]:
+            neighbor["device_name"] = configured_devices.get(neighbor["ip"])
+        snapshot["default_gateway"] = next(
+            (
+                interface["gateway"]
+                for interface in snapshot["interfaces"]
+                if interface["gateway"]
+            ),
+            None,
+        )
+        snapshot["generated_at"] = datetime.now(timezone.utc).isoformat(
+            timespec="seconds"
+        )
+        return jsonify(snapshot)
+    except Exception:
+        LOGGER.exception("Unable to read local network information")
+        return _json_error("Impossibile leggere le informazioni della rete locale.", 500)
 
 
 @app.post("/api/devices/<device_id>/details")
